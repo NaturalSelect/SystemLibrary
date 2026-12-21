@@ -1,6 +1,6 @@
 import { View, type Item } from 'foliate-js/view.js'
 import { Overlayer } from 'foliate-js/overlayer.js'
-import type { CreateEngine, Entry, Highlight, Preferences } from './engine'
+import { readingFont, type CreateEngine, type Entry, type Highlight, type Preferences } from './engine'
 
 function typography(css: string) {
   const sheet = new CSSStyleSheet()
@@ -81,14 +81,7 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
         : next.texture === 'lines'
           ? `repeating-linear-gradient(transparent 0 ${next.size * next.spacing - 1}px, #80808026 ${next.size * next.spacing}px)`
           : 'none'
-    const font =
-      next.font === 'custom' && next.family
-        ? `"${CSS.escape(next.family)}", "Noto Sans SC Variable", serif`
-        : next.font === 'serif'
-          ? 'Georgia, "Songti SC", "Noto Serif CJK SC", "Noto Sans SC Variable", serif'
-          : next.font === 'monospace'
-            ? 'monospace, "Noto Sans SC Variable"'
-            : 'system-ui, "Noto Sans SC Variable", sans-serif'
+    const font = readingFont(next)
     r.setStyles(`
       @import url('${location.origin}/fonts/index.css');
       html, body, body * { color: ${ink} !important; background-color: transparent !important; }

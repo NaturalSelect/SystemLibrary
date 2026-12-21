@@ -83,7 +83,7 @@ export default function Reader({
   const [prefs, setPrefs] = useState({ ...defaults, ...user.preferences })
   const [position, setPosition] = useState(book.progress)
   const [drag, setDrag] = useState<number>()
-  const [returnTo, setReturnTo] = useState(target ? book.progress.locator : '')
+  const [returnTo, setReturnTo] = useState<Position | undefined>(target ? book.progress : undefined)
   const currentEntry = useRef<HTMLButtonElement>(null)
   const [marks, setMarks] = useState<Mark[]>([])
   const [selection, setSelection] = useState<Selection | null>(null)
@@ -108,6 +108,8 @@ export default function Reader({
   const [syncState, setSyncState] = useState('')
   const fixed = isFixed(book.format)
   const comic = isComic(book.format)
+  const pdf = book.format === 'pdf'
+  const reflow = pdf && prefs.pdfReflow
   const canRead = !comic
   const vertical = !fixed && prefs.vertical
   const bookmark = marks.find((m) => m.style !== 'ink' && !m.quote && m.locator === position.locator)
@@ -134,17 +136,18 @@ export default function Reader({
     if (document.fullscreenElement) void document.exitFullscreen()
     close()
   }
-  function navigate(target: string | number) {
+  function navigate(target: string | number, fraction?: number) {
     setPanel(null)
     clearSelection()
-    setReturnTo(target === returnTo ? '' : position.locator)
-    engine.current?.go(target)
+    setReturnTo(target === returnTo?.locator ? undefined : position)
+    engine.current?.go(target, fraction)
   }
   function turn(delta: -1 | 1) {
     clearSelection()
     engine.current?.turn(delta)
   }
   function show(name: Panel) {
+    if (pdf && name === 'settings') setDrawing(false)
     setPanel((p) => (p === name ? null : name))
     setChrome(true)
     clearSelection()
@@ -210,7 +213,10 @@ export default function Reader({
         },
       )
       engine.current = reader
-      await reader.open(initial.current || book.progress.locator || '')
+      await reader.open(
+        initial.current || book.progress.locator || '',
+        initial.current ? undefined : book.progress.fraction,
+      )
       initial.current = undefined
       if (cancelled) return
       setMarks(saved)
@@ -345,12 +351,19 @@ export default function Reader({
   const list = panel === 'toc' ? engine.current?.toc : results
   const chapter = panel === 'toc' ? engine.current?.currentEntry() : undefined
   const pages = ready ? engine.current?.pages?.() : undefined
-  const max = pages?.count ?? 1000
-  const value = pages?.current ?? Math.round((position.fraction || 0) * max)
-  const preview = drag !== undefined && pages ? `${drag} / ${max}` : position.label
+  const byPage = pages && !reflow
+  const max = byPage ? pages.count : Math.max(1000, pages?.count ?? 0)
+  const value = byPage ? pages.current : Math.round((position.fraction || 0) * max)
+  const previewPage =
+    drag === undefined || !pages
+      ? undefined
+      : byPage
+        ? drag
+        : Math.min(pages.count, Math.floor((drag / max) * pages.count) + 1)
+  const preview = pages && previewPage !== undefined ? `${previewPage} / ${pages.count}` : position.label
   const progress = percent(drag === undefined ? position.fraction : drag / max)
   function seek() {
-    if (drag !== undefined && drag !== value) navigate(pages ? drag : drag / max)
+    if (drag !== undefined && drag !== value) navigate(previewPage ?? drag / max, reflow ? drag / max : undefined)
     setDrag(undefined)
   }
   return (
@@ -361,7 +374,7 @@ export default function Reader({
     >
       <div className="read-host" ref={host} />
       {ready && aids.overlay}
-      {ready && fixed && (
+      {ready && fixed && !reflow && (
         <Ink
           host={host.current!}
           marks={marks}
@@ -398,6 +411,18 @@ export default function Reader({
                 <CloudOff size={15} />
                 {syncState}
               </span>
+            )}
+            {pdf && !drawing && (
+              <button
+                className="pdf-mode"
+                aria-label={reflow ? '切换到 PDF 原版' : '切换到文字重排'}
+                onClick={() => {
+                  clearSelection()
+                  setPrefs({ ...prefs, pdfReflow: !reflow })
+                }}
+              >
+                {reflow ? '原版' : '重排'}
+              </button>
             )}
             {(canRead || speaking) && 'speechSynthesis' in window && (
               <Icon
@@ -438,14 +463,18 @@ export default function Reader({
         <footer className="read-bottom" inert={!chrome || !!panel}>
           <div className="scrub" dir={prefs.rtl ? 'rtl' : 'ltr'}>
             <Icon icon={prefs.rtl ? ChevronRight : ChevronLeft} label="上一页" onClick={() => turn(-1)} />
-            {returnTo && (
-              <Icon icon={Undo2} label="返回跳转前的位置" onClick={() => navigate(returnTo)} />
+            {returnTo?.locator && (
+              <Icon
+                icon={Undo2}
+                label="返回跳转前的位置"
+                onClick={() => navigate(returnTo.locator, returnTo.fraction)}
+              />
             )}
             <input
               aria-label="阅读进度"
-              aria-valuetext={pages ? `第 ${drag ?? value} 页，共 ${max} 页` : progress}
+              aria-valuetext={pages ? `第 ${previewPage ?? pages.current} 页，共 ${pages.count} 页` : progress}
               type="range"
-              min={pages ? 1 : 0}
+              min={byPage ? 1 : 0}
               max={max}
               value={drag ?? value}
               onChange={(e) => setDrag(e.currentTarget.valueAsNumber)}
@@ -556,7 +585,9 @@ export default function Reader({
                 </form>
               )}
             </header>
-            {panel === 'settings' && <Settings value={prefs} onChange={setPrefs} fixed={fixed} comic={comic} />}
+            {panel === 'settings' && (
+              <Settings value={prefs} onChange={setPrefs} fixed={fixed} comic={comic} pdf={pdf} />
+            )}
             {panel === 'timer' && (
               <Aids
                 aids={aids}
@@ -572,7 +603,7 @@ export default function Reader({
                 quote={lookup}
                 speak={speak}
                 draw={
-                  fixed
+                  fixed && !reflow
                     ? () => {
                         setDrawing(true)
                         setPanel(null)

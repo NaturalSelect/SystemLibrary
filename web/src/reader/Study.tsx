@@ -156,7 +156,7 @@ export function Study({
               手绘批注
             </button>
           )}
-          {engine.pageImage && <Scan engine={engine} speak={speak} />}
+          {engine.pageImage?.() && <Scan engine={engine} speak={speak} />}
           <small>导入本机词典后，选中文字即可离线查词。</small>
         </>
       )}

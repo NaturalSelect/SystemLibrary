@@ -7,7 +7,8 @@ import {
 } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import worker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { ZipReader, BlobReader, BlobWriter, type Entry as ZipEntry } from '@zip.js/zip.js'
-import type { CreateEngine, Entry, Highlight, Preferences } from './engine'
+import { readingFont, type CreateEngine, type Entry, type Highlight, type Preferences } from './engine'
+import { pdfText, renderProse, textRanges, type TextRun } from './pdfText'
 import './fixed.css'
 
 GlobalWorkerOptions.workerSrc = worker
@@ -20,7 +21,8 @@ const spreadGap = 10
 type Page = HTMLDivElement & {
   sheet: HTMLDivElement
   surface: HTMLDivElement
-  words?: Pick<TextLayer, 'textDivs' | 'textContentItemsStr'>
+  runs?: TextRun[]
+  rotation: number
   image?: HTMLCanvasElement | HTMLImageElement
 }
 
@@ -42,7 +44,7 @@ async function outline(pdf: PDFDocumentProxy) {
 }
 
 // NOTE: Existing locators are percentages of the original page before user rotation and cropping.
-function boxesFor(range: Range, page: Page, rotation: number) {
+function boxesFor(range: Range, page: Page) {
   const area = page.sheet.getBoundingClientRect()
   if (!area.width || !area.height) return []
   return Array.from(range.getClientRects())
@@ -52,7 +54,7 @@ function boxesFor(range: Range, page: Page, rotation: number) {
       const y = ((rect.top - area.top) / area.height) * 100
       const w = (rect.width / area.width) * 100
       const h = (rect.height / area.height) * 100
-      switch (rotation) {
+      switch (page.rotation) {
         case 90:
           return [y, 100 - x - w, h, w]
         case 180:
@@ -77,14 +79,30 @@ function overlay([left, top, width, height]: number[], className: string) {
   return el
 }
 
+// NOTE: Text offsets survive a change of font or width. Older original-page marks store rectangles instead.
+function markBoxes(page: Page, location: string, quote: string) {
+  if (/^\d+:\d+$/.test(location)) {
+    const [start, end] = location.split(':').map(Number)
+    return textRanges(page.runs ?? [], start, end).flatMap((range) => boxesFor(range, page))
+  }
+  if (page.classList.contains('reflow')) {
+    const text = page.surface.textContent
+    const start = text.indexOf(quote)
+    if (start < 0 || text.lastIndexOf(quote) !== start) return []
+    return textRanges(page.runs ?? [], start, start + quote.length).flatMap((range) => boxesFor(range, page))
+  }
+  return location
+    .split(';')
+    .map((box) => box.split(',').map(Number))
+    .filter((values) => values.length === 4 && values.every(Number.isFinite))
+}
+
 function drawHighlights(page: Page, marks: Highlight[]) {
   page.surface.querySelectorAll('.fixed-mark').forEach((m) => m.remove())
   for (const mark of marks) {
     const [location, boxes] = mark.locator.split('@')
     if (mark.style === 'ink' || !boxes || location !== target(Number(page.dataset.page))) continue
-    for (const box of boxes.split(';')) {
-      const values = box.split(',').map(Number)
-      if (values.length !== 4 || !values.every(Number.isFinite)) continue
+    for (const values of markBoxes(page, boxes, mark.quote)) {
       const el = overlay(values, 'fixed-mark')
       el.dataset.style = mark.style || 'highlight'
       el.style.color = mark.color
@@ -115,38 +133,48 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
   scroller.className = 'fixed-viewport'
   host.append(scroller)
 
-  const spread = (settings = prefs) => !settings.scroll && settings.spread
+  const reflow = (settings = prefs) => !!pdf && settings.pdfReflow
+  const spread = (settings = prefs) => !reflow(settings) && !settings.scroll && settings.spread
   const firstPage = (page = current) => (spread() ? page - ((page - 1) % 2) : page)
   const paired = () => spread() && firstPage() < count
   const focusedPage = () => list[prefs.scroll ? current - 1 : current - firstPage()]
 
+  function pageTravel(el: Page) {
+    return el.classList.contains('reflow') ? Math.max(0, el.offsetHeight - scroller.clientHeight) : 0
+  }
+  let reflowOffset = 0
   let reported = ''
   function relocate() {
     const first = firstPage()
     const last = paired() ? first + 1 : first
     const pages = first === last ? String(first) : `${first}–${last}`
-    const key = `${current}:${pages}`
+    const page = focusedPage()
+    const travel = pageTravel(page)
+    const offset = travel ? Math.min(1, Math.max(0, (scroller.scrollTop - page.offsetTop) / travel)) : 1
+    if (travel) reflowOffset = offset
+    const key = `${current}:${pages}:${offset}`
     if (key === reported) return
     reported = key
     // NOTE: Both visible pages count towards progress, but bookmarks target the focused page.
     events.move({
       locator: target(current),
-      fraction: last / count,
+      fraction: (last - 1 + offset) / count,
       label: `${pages} / ${count}`,
       chapter: label(current),
     })
   }
   function dimensions(el: Page, ratio: number) {
-    const rotation = prefs.rotation || 0
+    const rotation = reflow() ? 0 : prefs.rotation
+    el.rotation = rotation
     const swapped = rotation % 180 !== 0
     const aspect = swapped ? 1 / ratio : ratio
     const slot = paired() ? (scroller.clientWidth - spreadGap) / 2 : scroller.clientWidth
     const width = prefs.scroll ? Math.min(1080, slot) : Math.min(slot, scroller.clientHeight * aspect)
-    const w = Math.max(1, Math.floor((width * prefs.zoom) / 100))
+    const w = Math.max(1, Math.floor((width * (reflow() ? 100 : prefs.zoom)) / 100))
     const h = Math.max(1, Math.round(w / aspect))
     el.style.width = `${w}px`
     el.style.height = `${h}px`
-    const visible = 1 - Math.min(20, Math.max(0, prefs.crop || 0)) / 50
+    const visible = reflow() ? 1 : 1 - Math.min(20, Math.max(0, prefs.crop || 0)) / 50
     el.sheet.style.width = `${(swapped ? h : w) / visible}px`
     el.sheet.style.height = `${(swapped ? w : h) / visible}px`
     el.sheet.style.transform = `translate(-50%, -50%) rotate(${rotation}deg)`
@@ -168,11 +196,14 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
     const page = Number(el.dataset.page)
     if (ratios.get(page) === ratio) return
     ratios.set(page, ratio)
-    const top = scroller.scrollTop
     const before = el.offsetHeight
+    const top = scroller.scrollTop
     dimensions(el, ratio)
     if (!prefs.scroll) alignHorizontal()
-    else if (page < current) {
+    else compensateHeight(el, before, top)
+  }
+  function compensateHeight(el: Page, before: number, top: number) {
+    if (Number(el.dataset.page) < current) {
       const adjusted = top + el.offsetHeight - before
       if (top === anchoredTop) anchor(adjusted)
       else scroller.scrollTop = adjusted
@@ -196,9 +227,61 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
     el.surface.replaceChildren(img)
     el.image = img
   }
+  function styleProse() {
+    const style = scroller.style
+    style.setProperty('--pdf-font', readingFont(prefs))
+    style.setProperty('--pdf-size', `${prefs.size}px`)
+    style.setProperty('--pdf-spacing', String(prefs.spacing))
+    style.setProperty('--pdf-letter', `${prefs.letter}em`)
+    style.setProperty('--pdf-margin', `${prefs.margin}px`)
+    style.setProperty('--pdf-indent', `${prefs.indent}em`)
+    style.setProperty('--pdf-paragraph', `${prefs.paragraph}em`)
+    style.setProperty('--pdf-align', prefs.align)
+    style.setProperty('--pdf-width', `${prefs.width}px`)
+  }
+  function fitProse(el: Page) {
+    const before = el.offsetHeight
+    const top = scroller.scrollTop
+    const offset = top - el.offsetTop
+    const height = el.sheet.offsetHeight
+    if (height === before) return
+    el.style.height = `${height}px`
+    if (el === focusedPage() && offset > 0 && before) anchor(el.offsetTop + (offset * height) / before)
+    else if (prefs.scroll) compensateHeight(el, before, top)
+    if (ready && el === focusedPage()) relocate()
+  }
+  const proseResize = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const page = target.parentElement as Page
+      if (!tasks.has(page)) continue
+      fitProse(page)
+      drawHighlights(page, highlights)
+      if (speech && page === focusedPage()) highlightSpeech(speech.start, speech.end)
+    }
+  })
   async function drawPDF(el: Page, page: number, signal: AbortSignal) {
     const sheet = await pdf!.getPage(page)
     if (signal.aborted) return
+    const content = await sheet.getTextContent().catch(() => undefined)
+    if (signal.aborted) return
+    const { text: body, starts } = content ? pdfText(content) : { text: '', starts: [] }
+    text.set(page, body)
+    if (reflow() && body.trim()) {
+      el.rotation = 0
+      el.classList.add('reflow')
+      el.style.removeProperty('width')
+      el.sheet.removeAttribute('style')
+      el.runs = renderProse(el.surface, body)
+      const restore = reflowOffset
+      fitProse(el)
+      if (el === focusedPage() && restore) {
+        anchor(el.offsetTop + restore * pageTravel(el))
+        if (ready) relocate()
+      }
+      proseResize.observe(el.sheet)
+      sheet.cleanup()
+      return
+    }
     const base = sheet.getViewport({ scale: 1 })
     resizePage(el, base.width / base.height)
     const scale = parseFloat(el.sheet.style.width) / base.width
@@ -217,23 +300,24 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
     layer.dataset.mainRotation = String(viewport.rotation)
     el.surface.replaceChildren(canvas, layer)
     const render = sheet.render({ canvas, viewport, transform: [density, 0, 0, density, 0, 0] })
-    const words = new TextLayer({ textContentSource: sheet.streamTextContent(), container: layer, viewport })
+    const words = content && new TextLayer({ textContentSource: content, container: layer, viewport })
     signal.addEventListener(
       'abort',
       () => {
         render.cancel()
-        words.cancel()
+        words?.cancel()
         canvas.width = 0
         canvas.height = 0
         sheet.cleanup()
       },
       { once: true },
     )
-    await Promise.all([render.promise, words.render()])
+    await Promise.all([render.promise, words?.render()])
     if (signal.aborted) return
-    el.words = words
+    el.runs = words?.textDivs.flatMap((span, i) =>
+      span.firstChild ? [{ node: span.firstChild as Text, start: starts[i] }] : [],
+    )
     el.image = canvas
-    text.set(page, words.textContentItemsStr.join(' '))
   }
   // NOTE: Reading order stays logical even in right-to-left spreads.
   const readingPages = () => (prefs.scroll ? list.slice(current - 1, current) : list)
@@ -245,24 +329,12 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
     if (!speech) return
     let offset = 0
     for (const el of readingPages()) {
-      const words = el.words
-      if (words) {
-        const range = document.createRange()
-        const fragment = document.createDocumentFragment()
-        let pos = offset
-        // NOTE: Speech offsets include a space between runs, even empty ones.
-        for (let i = 0; i < words.textDivs.length && pos < end; i++) {
-          const node = words.textDivs[i].firstChild
-          const length = words.textContentItemsStr[i].length
-          if (node && pos + length > start) {
-            range.setStart(node, Math.max(0, start - pos))
-            range.setEnd(node, Math.min(length, end - pos))
-            for (const box of boxesFor(range, el, prefs.rotation)) fragment.append(overlay(box, 'fixed-speech'))
-          }
-          pos += length + 1
-        }
-        el.surface.append(fragment)
+      const fragment = document.createDocumentFragment()
+      for (const range of textRanges(el.runs ?? [], start - offset, end - offset)) {
+        for (const box of boxesFor(range, el)) fragment.append(overlay(box, 'fixed-speech'))
       }
+      el.surface.append(fragment)
+      if (reflow()) el.surface.querySelector('.fixed-speech')?.scrollIntoView({ block: 'nearest' })
       offset += pageText(el).length + 1
     }
   }
@@ -285,7 +357,12 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
         })
         el.surface.replaceChildren(result.canvas, result.layer)
         el.image = result.canvas
-        el.words = result.words
+        let start = 0
+        el.runs = result.words.textDivs.map((span) => {
+          const run = { node: span.firstChild as Text, start }
+          start += run.node.length + 1
+          return run
+        })
         text.set(page, result.text)
       } else await drawPDF(el, page, signal)
       if (signal.aborted) return
@@ -304,7 +381,8 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
     if (!task) return
     task.controller.abort()
     tasks.delete(el)
-    el.words = undefined
+    proseResize.unobserve(el.sheet)
+    el.runs = undefined
     el.image = undefined
     el.surface.replaceChildren()
   }
@@ -329,7 +407,7 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
     sheet.className = 'fixed-sheet'
     surface.className = 'fixed-surface'
     sheet.append(surface)
-    const el: Page = Object.assign(document.createElement('div'), { sheet, surface })
+    const el: Page = Object.assign(document.createElement('div'), { sheet, surface, rotation: 0 })
     el.append(sheet)
     el.className = 'fixed-page'
     el.dataset.page = String(n)
@@ -346,6 +424,7 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
     const previous = prefs.scroll && scroller.classList.contains('continuous') ? list[current - 1] : undefined
     const offset = previous ? (scroller.scrollTop - previous.offsetTop) / Math.max(1, previous.offsetHeight) : 0
     clear()
+    if (reflow()) styleProse()
     scroller.classList.toggle('continuous', prefs.scroll)
     if (prefs.scroll) {
       list = Array.from({ length: count }, (_, i) => makePage(i + 1))
@@ -380,10 +459,24 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
     if (!prefs.scroll && scrollHeight > clientHeight) scroller.scrollTop = y * scroller.scrollHeight - clientHeight / 2
   }
   function focus(page: number) {
-    if (speech && current !== page) highlightSpeech(0, 0)
+    if (current === page) return
+    if (speech) highlightSpeech(0, 0)
+    reflowOffset = 0
     current = page
   }
-  function show(n: number) {
+  function reveal(page: Page, locator: string) {
+    const location = locator.split('@')[1]
+    if (!location || !pdf) return
+    const quote = highlights.find((mark) => mark.locator === locator)?.quote ?? ''
+    const boxes = markBoxes(page, location, quote)
+    if (!boxes.length) return
+    scroller.querySelectorAll('.fixed-match').forEach((match) => match.remove())
+    const matches = boxes.map((box) => overlay(box, 'fixed-match'))
+    page.surface.append(...matches)
+    matches[0].scrollIntoView({ block: 'center', inline: 'nearest' })
+    window.setTimeout(() => matches.forEach((match) => match.remove()), 2400)
+  }
+  async function show(n: number, locator = '', offset = 0) {
     if (!ready || disposed) return
     const next = Math.max(1, Math.min(count, n))
     const direction = (next > current ? 1 : -1) * (prefs.rtl ? -1 : 1)
@@ -391,7 +484,7 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
     focus(next)
     if (!comic) window.getSelection()?.removeAllRanges()
     if (!prefs.scroll && changed) {
-      void layout()
+      const loaded = layout()
       if (prefs.animated && !matchMedia('(prefers-reduced-motion: reduce)').matches)
         scroller.firstElementChild?.animate(
           [
@@ -400,15 +493,33 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
           ],
           { duration: 230, easing: 'ease-out' },
         )
-      return
+      await loaded
+    } else {
+      if (prefs.scroll || reflow()) anchor(focusedPage().offsetTop)
+      else alignHorizontal()
+      await renderCurrent()
     }
-    if (prefs.scroll) anchor(focusedPage().offsetTop)
-    else alignHorizontal()
-    void renderCurrent()
+    if (disposed || current !== next) return
+    const page = focusedPage()
+    if (offset && pageTravel(page)) anchor(page.offsetTop + offset * pageTravel(page))
+    if (locator) reveal(page, locator)
+    relocate()
   }
-  function turn(delta: -1 | 1) {
+  function turn(delta: -1 | 1, unit: 'screen' | 'page' = 'screen') {
+    const page = focusedPage()
+    if (reflow() && unit === 'screen' && pageTravel(page)) {
+      const top = page.offsetTop
+      const bottom = top + pageTravel(page)
+      const step = Math.max(scroller.clientHeight / 2, scroller.clientHeight - prefs.spacing * prefs.size)
+      const y = scroller.scrollTop
+      if (delta > 0 ? y < bottom - 1 : y > top + 1) {
+        anchor(delta > 0 ? Math.min(bottom, y + step) : Math.max(top, y - step))
+        relocate()
+        return
+      }
+    }
     const next = firstPage() + delta * (spread() ? 2 : 1)
-    if (next >= 1 && next <= count) show(next)
+    if (next >= 1 && next <= count) void show(next, '', delta < 0 ? 1 : 0)
   }
   const atEnd = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 1
   function scrollBy(pixels: number) {
@@ -426,8 +537,12 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
   }
   let frame = 0
   function flushScroll() {
-    if (disposed || !ready || !prefs.scroll || anchoredTop === scroller.scrollTop) return
+    if (disposed || !ready || anchoredTop === scroller.scrollTop) return
     anchoredTop = undefined
+    if (!prefs.scroll) {
+      if (reflow()) relocate()
+      return
+    }
     const y = scroller.scrollTop + scroller.clientHeight * 0.3
     let low = 0,
       high = list.length - 1
@@ -437,13 +552,13 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
       else high = mid - 1
     }
     const page = atEnd() ? count : low + 1
-    if (current !== page) {
+    if (current !== page || reflow()) {
       focus(page)
       relocate()
     }
   }
   scroller.addEventListener('scroll', () => {
-    if (!prefs.scroll || frame) return
+    if ((!prefs.scroll && !reflow()) || frame) return
     frame = requestAnimationFrame(() => {
       frame = 0
       flushScroll()
@@ -452,7 +567,15 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
   let size = `${host.clientWidth}:${host.clientHeight}`
   const resize = new ResizeObserver(() => {
     const next = `${host.clientWidth}:${host.clientHeight}`
-    if (size !== next && ready) resizeLayout()
+    if (size !== next && ready) {
+      if (!reflow()) resizeLayout()
+      else {
+        for (const el of list) {
+          if (!el.classList.contains('reflow')) dimensions(el, ratios.get(Number(el.dataset.page)) ?? ratios.get(1)!)
+        }
+        relocate()
+      }
+    }
     size = next
   })
   resize.observe(host)
@@ -494,7 +617,18 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
       events.select(null)
       return
     }
-    const boxes = boxesFor(range, page, prefs.rotation).map((box) => box.map((n) => n.toFixed(3)).join(','))
+    if (page.classList.contains('reflow')) {
+      const prefix = document.createRange()
+      prefix.selectNodeContents(page.surface)
+      prefix.setEnd(range.startContainer, range.startOffset)
+      const start = prefix.toString().length
+      events.select({
+        locator: `${target(Number(page.dataset.page))}@${start}:${start + range.toString().length}`,
+        quote: sel.toString().trim(),
+      })
+      return
+    }
+    const boxes = boxesFor(range, page).map((box) => box.map((n) => n.toFixed(3)).join(','))
     if (!boxes.length) {
       events.select(null)
       return
@@ -510,7 +644,7 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
     currentEntry: () => toc.findLast((entry) => pageNumber(entry.target) <= current),
     clearSelection: () => window.getSelection()?.removeAllRanges(),
     flushScroll,
-    async open(locator) {
+    async open(locator, fraction) {
       if (comic) {
         archive = new ZipReader(new BlobReader(file), { useWebWorkers: false })
         const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
@@ -551,14 +685,19 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
       if (!count) throw new Error('未找到可读页面')
       if (!toc.length) for (let n = 1; n <= count; n++) toc.push({ label: label(n), target: target(n), depth: 0 })
       current = Math.min(count, Math.max(1, pageNumber(locator)))
+      const offset = (fraction ?? 0) * count - (current - 1)
+      if (reflow() && offset > 0) reflowOffset = Math.min(offset, 1)
       await layout()
       if (!disposed) {
         ready = true
+        reveal(focusedPage(), locator)
         relocate()
       }
     },
-    go(value) {
-      show(typeof value === 'number' ? value : pageNumber(value))
+    go(value, fraction) {
+      const n = typeof value === 'number' ? value : pageNumber(value)
+      const offset = fraction === undefined ? 0 : Math.max(0, Math.min(1, fraction * count - (n - 1)))
+      void show(n, typeof value === 'string' ? value : '', offset)
     },
     turn,
     scrollBy,
@@ -567,6 +706,7 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
     highlightSpeech,
     configure(next: Preferences) {
       const changed =
+        reflow(next) !== reflow() ||
         next.scroll !== prefs.scroll ||
         next.rotation !== prefs.rotation ||
         next.crop !== prefs.crop ||
@@ -577,6 +717,7 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
       prefs = next
       if (changed && ready) void layout()
       else if (zoomed && ready) resizeLayout()
+      else if (reflow()) styleProse()
     },
     async *search(query, signal) {
       if (comic) return
@@ -589,14 +730,14 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
         if (!text.has(n) && pdf) {
           const page = await pdf.getPage(n)
           const words = await page.getTextContent()
-          text.set(n, words.items.map((item) => ('str' in item ? item.str : '')).join(' '))
+          text.set(n, pdfText(words).text)
         }
         const line = text.get(n)!
         const index = line.toLowerCase().indexOf(needle)
         if (index >= 0)
           yield {
             label: `${label(n)} · ${line.slice(Math.max(0, index - 32), index + query.length + 32)}`,
-            target: target(n),
+            target: pdf ? `${target(n)}@${index}:${index + query.length}` : target(n),
             depth: 0,
           }
       }
@@ -609,6 +750,7 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
     destroy() {
       disposed = true
       resize.disconnect()
+      proseResize.disconnect()
       cancelAnimationFrame(frame)
       document.removeEventListener('selectionchange', selection)
       clear()

@@ -25,12 +25,19 @@ export type Preferences = {
   css: string
   scroll: boolean
   zoom: number
+  pdfReflow: boolean
   spread: boolean
   rotation: number
   crop: number
   columns: number
   speed: number
   voice: string
+}
+export function readingFont({ font, family }: Preferences) {
+  if (font === 'custom' && family) return `"${CSS.escape(family)}", "Noto Sans SC Variable", serif`
+  if (font === 'serif') return 'Georgia, "Songti SC", "Noto Serif CJK SC", "Noto Sans SC Variable", serif'
+  if (font === 'monospace') return 'monospace, "Noto Sans SC Variable"'
+  return 'system-ui, "Noto Sans SC Variable", sans-serif'
 }
 export type Events = {
   move: (position: Position) => void
@@ -43,9 +50,9 @@ export interface Engine {
   currentEntry: () => Entry | undefined
   clearSelection: () => void
   flushScroll: () => void
-  open: (locator: string) => Promise<void>
-  go: (target: string | number) => void
-  turn: (delta: -1 | 1) => void
+  open: (locator: string, fraction?: number) => Promise<void>
+  go: (target: string | number, fraction?: number) => void
+  turn: (delta: -1 | 1, unit?: 'screen' | 'page') => void
   configure: (prefs: Preferences) => void
   search: (query: string, signal: AbortSignal) => AsyncGenerator<Entry>
   highlight: (marks: Highlight[]) => void

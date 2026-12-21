@@ -27,6 +27,7 @@ export const defaults: Preferences = {
   width: 800,
   scroll: false,
   zoom: 100,
+  pdfReflow: false,
   columns: 1,
   speed: 1,
 }
@@ -79,12 +80,15 @@ export function Settings({
   onChange,
   fixed,
   comic,
+  pdf,
 }: {
   value: Preferences
   onChange: (p: Preferences) => void
   fixed: boolean
   comic: boolean
+  pdf: boolean
 }) {
+  const reflow = pdf && value.pdfReflow
   function change(p: Partial<Preferences>) {
     onChange({ ...value, ...p })
   }
@@ -118,6 +122,31 @@ export function Settings({
   }
   return (
     <div className="settings">
+      {pdf && (
+        <div>
+          <div className="segmented" role="group" aria-label="PDF 阅读模式">
+            <button
+              aria-pressed={!reflow}
+              className={!reflow ? 'selected' : ''}
+              onClick={() => change({ pdfReflow: false })}
+            >
+              原版排版
+            </button>
+            <button
+              aria-pressed={reflow}
+              className={reflow ? 'selected' : ''}
+              onClick={() => change({ pdfReflow: true })}
+            >
+              文字重排
+            </button>
+          </div>
+          <small>
+            {reflow
+              ? '仅显示文字，图表和手绘请切回原版。没有文字的页面会自动显示原页。'
+              : '小屏阅读可切换到文字重排，自由调整字号和行距。'}
+          </small>
+        </div>
+      )}
       <div className="themes">
         {(Object.keys(themes) as (keyof typeof themes)[]).map((theme) => (
           <button
@@ -163,7 +192,7 @@ export function Settings({
       </div>
       {toggle('rtl', comic ? '日漫模式 · 从右向左翻页' : '从右向左翻页')}
       {!value.scroll && toggle('animated', '翻页动画')}
-      {fixed ? (
+      {fixed && !reflow ? (
         <>
           {!value.scroll && toggle('spread', '双页显示')}
           {range('zoom', '缩放', 50, 300, 10, '%')}
@@ -178,7 +207,7 @@ export function Settings({
             {(['serif', 'sans-serif', 'monospace', 'custom'] as const).map((font, i) => (
               <button
                 key={font}
-                style={{ fontFamily: font === 'custom' ? undefined : font }}
+                style={{ fontFamily: font === 'custom' ? undefined : `${font}, "Noto Sans SC Variable"` }}
                 className={value.font === font ? 'selected' : ''}
                 onClick={() => change({ font })}
               >
@@ -197,14 +226,14 @@ export function Settings({
               />
             </label>
           )}
-          {toggle('vertical', '中文竖排')}
+          {!fixed && toggle('vertical', '中文竖排')}
           {range('size', '字号', 14, 38, 1, ' px')}
           {range('spacing', '行距', 1.25, 2.5, 0.05)}
           {range('letter', '字距', 0, 0.3, 0.01, ' em')}
           {range('paragraph', '段距', 0, 2, 0.05, ' em')}
           {range('indent', '首行缩进', 0, 4, 0.5, ' 字')}
           {range('margin', '页边距', 0, 80, 2, ' px')}
-          {range('gap', '栏间距', 0, 25, 1, '%')}
+          {!fixed && range('gap', '栏间距', 0, 25, 1, '%')}
           <div className="segmented">
             {(['start', 'justify'] as const).map((align, i) => (
               <button
@@ -217,7 +246,7 @@ export function Settings({
             ))}
           </div>
           {range('width', '最大栏宽', 420, 1200, 20, ' px')}
-          {!value.scroll && (
+          {!fixed && !value.scroll && (
             <div className="segmented">
               <button className={value.columns === 1 ? 'selected' : ''} onClick={() => change({ columns: 1 })}>
                 单栏
@@ -227,17 +256,19 @@ export function Settings({
               </button>
             </div>
           )}
-          <label>
-            书内自定义 CSS
-            <textarea
-              rows={4}
-              maxLength={4000}
-              value={value.css}
-              placeholder="p { text-indent: 2em; }"
-              onChange={(e) => change({ css: e.target.value })}
-            />
-            <small>仅应用文字、边距和颜色等排版规则，不加载外部资源。</small>
-          </label>
+          {!fixed && (
+            <label>
+              书内自定义 CSS
+              <textarea
+                rows={4}
+                maxLength={4000}
+                value={value.css}
+                placeholder="p { text-indent: 2em; }"
+                onChange={(e) => change({ css: e.target.value })}
+              />
+              <small>仅应用文字、边距和颜色等排版规则，不加载外部资源。</small>
+            </label>
+          )}
         </>
       )}
       {'speechSynthesis' in window && (

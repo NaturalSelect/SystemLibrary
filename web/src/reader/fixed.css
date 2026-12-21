@@ -12,6 +12,41 @@
 .fixed-viewport.continuous {
   scrollbar-gutter: stable;
 }
+.fixed-page.reflow {
+  margin-block: 0;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: none;
+  width: min(100%, var(--pdf-width));
+}
+.reflow .fixed-sheet,
+.reflow .fixed-surface {
+  position: relative;
+  inset: auto;
+}
+.pdf-prose {
+  padding: 0.75em min(var(--pdf-margin), 20%);
+  font-family: var(--pdf-font);
+  font-size: var(--pdf-size);
+  line-height: var(--pdf-spacing);
+  letter-spacing: var(--pdf-letter);
+  text-align: var(--pdf-align);
+  overflow-wrap: anywhere;
+  text-size-adjust: none;
+  user-select: text;
+}
+.pdf-prose p {
+  text-indent: var(--pdf-indent);
+}
+.pdf-prose p + p {
+  margin-top: var(--pdf-paragraph);
+}
+.pdf-prose ::selection {
+  background: #dbad6580;
+}
+.continuous .reflow + .reflow {
+  box-shadow: inset 0 1px var(--line);
+}
 .fixed-spread {
   display: flex;
   align-items: center;
@@ -97,6 +132,13 @@
 }
 .fixed-speech {
   background: #459cf95c;
+}
+.fixed-match {
+  position: absolute;
+  pointer-events: none;
+  background: #f0ac386e;
+  outline: 1px solid #d39023;
+  border-radius: 2px;
 }
 .fixed-mark[data-style='highlight'] {
   background: currentColor;

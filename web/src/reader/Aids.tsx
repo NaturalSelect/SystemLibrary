@@ -59,7 +59,7 @@ export function useReadingAids(
         start(null)
         return
       }
-      reader!.turn(1)
+      reader!.turn(1, 'page')
       timer = window.setTimeout(() => start(null), 3000)
     }
     if (mode.kind === 'rapid') {

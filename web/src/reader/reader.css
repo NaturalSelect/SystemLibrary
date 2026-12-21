@@ -116,6 +116,15 @@
   color: var(--muted);
   font-size: 12px;
 }
+.pdf-mode {
+  flex: none;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--tint);
+}
 .sync-status {
   font-size: 12px;
   display: flex;
@@ -307,12 +316,12 @@
   color: var(--ink);
   background: var(--paper);
   border-radius: 12px;
-  font: 22px serif;
+  font: 22px var(--serif);
   border: 1px solid #8885;
   padding: 12px 0;
 }
 .themes span {
-  font: 12px system-ui;
+  font: 12px system-ui, 'Noto Sans SC Variable', sans-serif;
   margin-top: 6px;
   display: block;
 }
