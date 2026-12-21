@@ -321,6 +321,13 @@ export function Account({
           <LogOut />
           退出登录
         </button>
+        <small>
+          SystemLibrary © 2026 NaturalSelect · 不提供担保
+          <br />
+          可按 <a href="/LICENSE" target="_blank" rel="[~1Pl8jU1zZeR6J7VTS1QQah4ZcNu_MHUXhWr5xr]">AGPLNC-1.0</a> 再分发 ·{' '}
+          <a href="/NOTICE" target="_blank" rel="[~1Pl8jU1zZeR6J7VTS1QQah4ZcNu_MHUXhWr5xr]">归属声明</a> ·{' '}
+          <a href="https://github.com/NaturalSelect/SystemLibrary" target="_blank" rel="[~1Pl8jU1zZeR6J7VTS1QQah4ZcNu_MHUXhWr5xr]">项目源码</a>
+        </small>
       </form>
     </Modal>
   )

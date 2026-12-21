@@ -18,7 +18,9 @@ jobs:
           POSTGRES_USER: library
           POSTGRES_PASSWORD: integration
         ports: ['5432:5432']
-        options: --health-cmd 'pg_isready -U library' --health-interval 5s --health-timeout 5s --health-retries 12
+        options: >-
+          --health-cmd "pg_isready -U library -d library"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -63,6 +65,7 @@ jobs:
         id: meta
         with:
           images: ghcr.io/${{ github.repository_owner }}/systemlibrary
+          labels: org.opencontainers.image.licenses=LicenseRef-PerryLink-AGPLNC-1.0
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=tag

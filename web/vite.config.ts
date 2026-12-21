@@ -44,6 +44,7 @@ export default defineConfig({
     },
     viteStaticCopy({
       targets: [
+        { src: '../{LICENSE,NOTICE}', dest: '.' },
         { src: 'node_modules/tesseract.js/dist/worker.min.js', dest: 'ocr' },
         { src: 'node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js', dest: 'ocr' },
         { src: 'node_modules/@tesseract.js-data/{chi_sim,eng}/4.0.0_best_int/*.gz', dest: 'ocr' },
@@ -70,9 +71,9 @@ export default defineConfig({
         })),
       },
       workbox: {
-        globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2,wasm,gz,bcmap,ttf,pfb}'],
+        globPatterns: ['LICENSE', 'NOTICE', '**/*.{js,mjs,css,html,svg,png,woff2,wasm,gz,bcmap,ttf,pfb}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-        navigateFallbackDenylist: [/^\/api\//, /^\/healthz/],
+        navigateFallbackDenylist: [/^\/api\//, /^\/healthz/, /^\/(LICENSE|NOTICE)$/],
       },
     }),
   ],

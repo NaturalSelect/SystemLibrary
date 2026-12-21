@@ -142,3 +142,11 @@ npm test
 ```
 
 [Playwright 测试](web/tests/library.spec.ts) 会自动启动 Go 服务，覆盖多格式阅读、移动端布局、离线同步和多会话进度冲突。
+
+## 许可证
+
+SystemLibrary © 2026 NaturalSelect。项目原创内容采用 [PerryLink AGPLNC-1.0](https://github.com/PerryLink/agplnc/blob/main/LICENSE) 的 2026-12-21 修订版，标识为 `LicenseRef-PerryLink-AGPLNC-1.0`。本软件不提供担保。完整条款和归属声明见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)，第三方组件仍适用各自的许可证。
+
+这是源码可用许可证，不是标准 GNU AGPL。**NC 指 No Claude，不是禁止商用**。许可证不向 Anthropic 或其他被排除方授予权利。依第 18 条，被许可人不得使用 Claude、Claude Code 或其他被排除方的产品或服务提交、存储或处理本项目的全部或部分内容，即使关闭训练或数据留存也一样。
+
+再分发时须随附 LICENSE 和 NOTICE，并按条款提供对应源码。修改后通过网络提供服务时，须按第 13 条向被排除方以外的远程用户显著提供免费获取该版本对应源码的入口。部署修改版时，请将账户页的源码链接指向你的实际版本。

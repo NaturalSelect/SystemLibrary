@@ -2,6 +2,7 @@ FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend
 WORKDIR /web
 COPY web/package*.json ./
 RUN npm ci --no-audit --no-fund
+COPY LICENSE NOTICE /
 COPY web/ ./
 RUN npm run build
 
@@ -16,6 +17,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags=
 RUN mkdir /data
 
 FROM alpine:3.23
+LABEL org.opencontainers.image.licenses="LicenseRef-PerryLink-AGPLNC-1.0"
 WORKDIR /app
 COPY --from=backend /SystemLibrary ./SystemLibrary
 COPY --from=frontend /web/dist ./web/dist
