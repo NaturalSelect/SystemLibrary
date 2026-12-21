@@ -655,6 +655,59 @@ test('PDF spread, ink and local OCR work without the network', async ({ page, co
 test.describe('mobile page turns', () => {
   test.use({ viewport: { width: 375, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
 
+  test('volume keys are opt-in and turn one logical page in the chapter frame and the reader', async ({ page }) => {
+    const { open, button, exit, errors } = await login(page)
+    const name = `Volume-${id}`
+    await page.locator('input[type=file]').setInputFiles([file('volume.epub', epub), file(`${name}.cbz`, comic)])
+    await open(title)
+    const foot = page.locator('.running-foot')
+    const chapter = page.frames()[1].locator('body')
+    const send = (init: KeyboardEventInit, target = page.locator('body')) =>
+      target.evaluate((el, init) => {
+        const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+        el.dispatchEvent(event)
+        return event.defaultPrevented
+      }, init)
+    const down = { key: 'AudioVolumeDown' }
+    expect(await send(down, chapter)).toBe(false)
+    await button('设置').tap()
+    const toggle = page.getByLabel('音量键翻页')
+    await expect(toggle).not.toBeChecked()
+    await page.getByLabel('从右向左翻页').check()
+    const saved = page.waitForResponse(
+      (res) => res.url().endsWith('/api/preferences') && res.request().postDataJSON().volumeKeys && res.ok(),
+    )
+    await toggle.check()
+    expect(await send(down)).toBe(false)
+    await button('关闭面板').tap()
+    await saved
+    await expect(foot).toHaveText(/^1 \//)
+    expect(await send({ ...down, isComposing: true }, chapter)).toBe(false)
+    expect(await send({ key: 'AudioVolumeMute' }, chapter)).toBe(false)
+    expect(await send({ key: 'Unidentified', code: 'AudioVolumeDown' }, chapter)).toBe(true)
+    await expect(foot).toHaveText(/^2 \//)
+    await button('搜索').tap()
+    expect(await send(down, page.getByPlaceholder('搜索全书…'))).toBe(false)
+    await button('关闭面板').tap()
+    expect(await send({ key: 'AudioVolumeUp' }, chapter)).toBe(true)
+    await expect(foot).toHaveText(/^1 \//)
+    await exit()
+    expect(await send(down)).toBe(false)
+    await page.reload()
+    await open(name)
+    expect(await send({ ...down, repeat: true })).toBe(true)
+    await expect(foot).toHaveText(/^1 \//)
+    expect(await send(down)).toBe(true)
+    await expect(foot).toHaveText(/^2 \//)
+    expect(await send({ key: 'VolumeUp' })).toBe(true)
+    await expect(foot).toHaveText(/^1 \//)
+    await button('设置').tap()
+    await toggle.uncheck()
+    await button('关闭面板').tap()
+    expect(await send(down)).toBe(false)
+    expect(errors).toEqual([])
+  })
+
   for (const format of ['epub', 'pdf']) {
     test(`${format} accepts a short slow swipe in either direction`, async ({ page, context }) => {
       const { open, button, errors } = await login(page)

@@ -172,8 +172,9 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
     const { doc, index }: { doc: Document; index: number } = (e as CustomEvent).detail
     bindSwipes(doc.documentElement)
     doc.addEventListener('keydown', (event) => {
-      if (event.ctrlKey || event.metaKey || event.altKey) return
-      const copy = new KeyboardEvent('keydown', { key: event.key, shiftKey: event.shiftKey, cancelable: true })
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
+      if (doc.activeElement?.matches('input, textarea, select, [contenteditable]')) return
+      const copy = new KeyboardEvent('keydown', event)
       if (!window.dispatchEvent(copy)) event.preventDefault()
     })
     doc.addEventListener('selectionchange', () => {

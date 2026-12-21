@@ -21,6 +21,7 @@ export type Preferences = {
   align: 'start' | 'justify'
   vertical: boolean
   rtl: boolean
+  volumeKeys: boolean
   animated: boolean
   css: string
   scroll: boolean

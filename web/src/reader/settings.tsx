@@ -16,6 +16,7 @@ export const defaults: Preferences = {
   align: 'start',
   vertical: false,
   rtl: false,
+  volumeKeys: false,
   animated: false,
   css: '',
   spread: false,
@@ -92,7 +93,7 @@ export function Settings({
   function change(p: Partial<Preferences>) {
     onChange({ ...value, ...p })
   }
-  function toggle(name: 'rtl' | 'vertical' | 'animated' | 'spread', label: string) {
+  function toggle(name: 'rtl' | 'vertical' | 'animated' | 'spread' | 'volumeKeys', label: string) {
     return (
       <label>
         <input type="checkbox" checked={value[name]} onChange={(e) => change({ [name]: e.target.checked })} />{' '}
@@ -191,6 +192,10 @@ export function Settings({
         </button>
       </div>
       {toggle('rtl', comic ? '日漫模式 · 从右向左翻页' : '从右向左翻页')}
+      <div>
+        {toggle('volumeKeys', '音量键翻页')}
+        <small>音量减翻下一页，音量加翻上一页。部分系统或浏览器不会把音量键传给网页。</small>
+      </div>
       {!value.scroll && toggle('animated', '翻页动画')}
       {fixed && !reflow ? (
         <>

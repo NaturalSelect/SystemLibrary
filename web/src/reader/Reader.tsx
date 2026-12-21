@@ -61,6 +61,13 @@ const panels = {
 }
 type Panel = keyof typeof panels
 
+function volumeTurn({ key, code }: KeyboardEvent) {
+  for (const name of [key, code]) {
+    if (name === 'AudioVolumeDown' || name === 'VolumeDown') return 1
+    if (name === 'AudioVolumeUp' || name === 'VolumeUp') return -1
+  }
+}
+
 export default function Reader({
   book,
   target,
@@ -291,7 +298,11 @@ export default function Reader({
       }
       if (!ready || panel || drawing) return
       if (e.key === ' ' && e.target instanceof HTMLButtonElement) return
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') tap(e.key === 'ArrowLeft' ? 'left' : 'right')
+      const volume = prefs.volumeKeys && volumeTurn(e)
+      if (volume) {
+        if (selection || e.shiftKey) return
+        if (!e.repeat) turn(volume)
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') tap(e.key === 'ArrowLeft' ? 'left' : 'right')
       else if (['ArrowUp', 'PageUp'].includes(e.key) || (e.key === ' ' && e.shiftKey)) turn(-1)
       else if (['ArrowDown', 'PageDown', ' '].includes(e.key)) turn(1)
       else return
@@ -299,7 +310,7 @@ export default function Reader({
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [editing, panel, drawing, ready, selection])
+  }, [editing, panel, drawing, ready, selection, prefs.volumeKeys])
   useEffect(() => {
     if (panel !== 'search' || !query.trim()) {
       setSearching(false)
