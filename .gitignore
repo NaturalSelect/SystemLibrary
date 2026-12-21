@@ -5,10 +5,8 @@
 *.log
 
 /bin/
-/bookmgr
-/bookmgr.exe
-/book_mgr
-/book_mgr.exe
+/SystemLibrary
+/SystemLibrary.exe
 *.test
 *.test.exe
 /coverage.out

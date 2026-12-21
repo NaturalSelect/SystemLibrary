@@ -54,8 +54,8 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
-        name: '拾页 · 私人图书馆',
-        short_name: '拾页',
+        name: 'SystemLibrary · 私人图书馆',
+        short_name: 'SystemLibrary',
         lang: 'zh-CN',
         display: 'standalone',
         background_color: '#f7f8f5',

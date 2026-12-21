@@ -16,7 +16,7 @@ services:
       retries: 12
   library:
     build: .
-    image: ${LIBRARY_IMAGE:-book-mgr:local}
+    image: ${LIBRARY_IMAGE:-systemlibrary:local}
     restart: unless-stopped
     depends_on:
       db:

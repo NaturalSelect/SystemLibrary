@@ -68,7 +68,7 @@ export function Brand() {
   return (
     <div className="brand">
       <img src="/icon.svg" alt="" />
-      拾页<span>SHIYE</span>
+      SystemLibrary
     </div>
   )
 }

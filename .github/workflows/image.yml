@@ -1,4 +1,4 @@
-name: Test and build library image
+name: Test and build SystemLibrary image
 on:
   push:
     branches: [main]
@@ -62,7 +62,7 @@ jobs:
       - uses: docker/metadata-action@v5
         id: meta
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ghcr.io/${{ github.repository_owner }}/systemlibrary
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=tag

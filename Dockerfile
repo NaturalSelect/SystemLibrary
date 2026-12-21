@@ -12,16 +12,16 @@ RUN go mod download
 COPY *.go schema.sql ./
 COPY internal ./internal
 ARG TARGETOS TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags='-s -w' -o /bookmgr .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags='-s -w' -o /SystemLibrary .
 RUN mkdir /data
 
 FROM alpine:3.23
 WORKDIR /app
-COPY --from=backend /bookmgr ./bookmgr
+COPY --from=backend /SystemLibrary ./SystemLibrary
 COPY --from=frontend /web/dist ./web/dist
 COPY --from=backend --chown=10001:10001 /data /data
 ENV BOOK_DIR=/data
 USER 10001:10001
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
-ENTRYPOINT ["/app/bookmgr"]
+ENTRYPOINT ["/app/SystemLibrary"]

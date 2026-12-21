@@ -1,4 +1,4 @@
-module bookmgr
+module SystemLibrary
 
 go 1.26.0
 
