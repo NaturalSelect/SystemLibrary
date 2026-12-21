@@ -1,0 +1,75 @@
+.fixed-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  touch-action: pan-x pan-y pinch-zoom;
+}
+.fixed-page {
+  position: relative;
+  flex: none;
+  margin: auto;
+  background: white;
+  overflow: hidden;
+  box-shadow: 0 2px 9px #0001;
+  color: #414c49;
+}
+.continuous .fixed-page {
+  margin-block: 0;
+}
+.fixed-page canvas,
+.fixed-page img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+[data-theme='night'] .fixed-page canvas {
+  filter: invert(0.89) hue-rotate(180deg);
+}
+.fixed-text {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  line-height: 1;
+  overflow: clip;
+  text-align: initial;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+  --min-font-size: 1;
+  forced-color-adjust: none;
+}
+.fixed-text :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  transform-origin: 0 0;
+  cursor: text;
+  font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height, 0px));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.fixed-text .markedContent {
+  display: contents;
+}
+.fixed-text ::selection {
+  background: #609bea60;
+}
+.fixed-text[data-main-rotation='90'] {
+  transform: rotate(90deg) translateY(-100%);
+}
+.fixed-text[data-main-rotation='180'] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+.fixed-text[data-main-rotation='270'] {
+  transform: rotate(270deg) translateX(-100%);
+}
+.fixed-mark {
+  position: absolute;
+  opacity: 0.4;
+  pointer-events: none;
+}
