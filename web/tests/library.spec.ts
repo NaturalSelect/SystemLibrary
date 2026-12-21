@@ -662,12 +662,15 @@ test.describe('mobile page turns', () => {
     await open(title)
     const foot = page.locator('.running-foot')
     const chapter = page.frames()[1].locator('body')
-    const send = (init: KeyboardEventInit, target = page.locator('body')) =>
-      target.evaluate((el, init) => {
-        const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
-        el.dispatchEvent(event)
-        return event.defaultPrevented
-      }, init)
+    const send = (keys: KeyboardEventInit | KeyboardEventInit[], target = page.locator('body')) =>
+      target.evaluate((el, keys) => {
+        for (const init of Array.isArray(keys) ? keys : [keys]) {
+          const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+          el.dispatchEvent(event)
+          if (!event.defaultPrevented) return false
+        }
+        return true
+      }, keys)
     const down = { key: 'AudioVolumeDown' }
     expect(await send(down, chapter)).toBe(false)
     await button('设置').tap()
@@ -691,6 +694,9 @@ test.describe('mobile page turns', () => {
     await button('关闭面板').tap()
     expect(await send({ key: 'AudioVolumeUp' }, chapter)).toBe(true)
     await expect(foot).toHaveText(/^1 \//)
+    const repeat = { key: 'PageUp', repeat: true }
+    expect(await send([down, repeat, down], chapter)).toBe(true)
+    await expect(foot).toHaveText(/^3 \//)
     await exit()
     expect(await send(down)).toBe(false)
     await page.reload()

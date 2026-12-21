@@ -192,6 +192,26 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
       events.tap(x < 0.28 ? 'left' : x > 0.72 ? 'right' : 'center')
     })
   })
+  // NOTE: Foliate reports the new page before it unlocks navigation and drops calls made while locked.
+  const pending: (() => Promise<unknown>)[] = []
+  let navigating = false
+  async function navigate(move: () => Promise<unknown>) {
+    pending.push(move)
+    if (navigating) return
+    navigating = true
+    try {
+      while (!disposed) {
+        const next = pending.shift()
+        if (!next) break
+        await next()
+      }
+    } catch {
+      pending.length = 0
+      if (!disposed) events.error('无法切换阅读位置')
+    } finally {
+      navigating = false
+    }
+  }
   function atScrollEnd() {
     const r = view.renderer
     return r.start + r.size >= r.viewSize - 2 && r.atEnd
@@ -210,6 +230,9 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
   })
   return {
     toc,
+    get navigating() {
+      return navigating
+    },
     currentEntry() {
       const loc = view.lastLocation
       return loc?.tocItem ? toc.find((item) => item.target === loc.tocItem?.href) : toc[loc?.section?.current ?? 0]
@@ -233,12 +256,11 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
       if (!disposed && !view.lastLocation) await view.goTo(0)
     },
     turn(delta) {
-      if (delta > 0) void view.next()
-      else void view.prev()
+      void navigate(() => (delta > 0 ? view.next() : view.prev()))
     },
     go(target) {
-      if (typeof target === 'number') void view.goToFraction(target)
-      else void view.goTo(target)
+      pending.length = 0
+      void navigate(() => (typeof target === 'number' ? view.goToFraction(target) : view.goTo(target)))
     },
     async *search(query, signal) {
       for await (const group of view.search({ query })) {
@@ -267,7 +289,7 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
     },
     scrollBy(pixels) {
       if (atScrollEnd()) return false
-      void view.renderer.next(pixels)
+      if (!navigating) void navigate(() => view.renderer.next(pixels))
       return true
     },
     destroy() {

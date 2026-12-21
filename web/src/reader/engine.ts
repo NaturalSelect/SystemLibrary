@@ -60,6 +60,7 @@ export type Events = {
 }
 export interface Engine {
   toc: Entry[]
+  readonly navigating?: boolean
   currentEntry: () => Entry | undefined
   clearSelection: () => void
   flushScroll: () => void

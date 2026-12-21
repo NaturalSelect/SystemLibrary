@@ -299,14 +299,18 @@ export default function Reader({
       if (!ready || panel || drawing) return
       if (e.key === ' ' && e.target instanceof HTMLButtonElement) return
       const volume = prefs.volumeKeys && volumeTurn(e)
+      let direction: 'left' | 'right' | -1 | 1
       if (volume) {
         if (selection || e.shiftKey) return
-        if (!e.repeat) turn(volume)
-      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') tap(e.key === 'ArrowLeft' ? 'left' : 'right')
-      else if (['ArrowUp', 'PageUp'].includes(e.key) || (e.key === ' ' && e.shiftKey)) turn(-1)
-      else if (['ArrowDown', 'PageDown', ' '].includes(e.key)) turn(1)
+        direction = volume
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') direction = e.key === 'ArrowLeft' ? 'left' : 'right'
+      else if (['ArrowUp', 'PageUp'].includes(e.key) || (e.key === ' ' && e.shiftKey)) direction = -1
+      else if (['ArrowDown', 'PageDown', ' '].includes(e.key)) direction = 1
       else return
       e.preventDefault()
+      if (e.repeat && (volume || engine.current?.navigating)) return
+      if (typeof direction === 'string') tap(direction)
+      else turn(direction)
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
