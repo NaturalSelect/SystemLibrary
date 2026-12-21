@@ -42,6 +42,7 @@ import {
   syncMarks,
   uncache,
   updateCopy,
+  uploadBook,
   type Book,
   type Library,
   type Notice,
@@ -135,7 +136,7 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
   const [filter, setFilter] = useState(false)
   const [sort, setSort] = useState('最近入库')
   const [rows, setRows] = useState(localStorage.getItem('layout') === 'rows')
-  const [uploading, setUploading] = useState('')
+  const [uploading, setUploading] = useState<{ label: string; fraction: number }>()
   const [errors, setErrors] = useState<string[]>([])
   const [drag, setDrag] = useState(false)
   const [selected, setSelected] = useState<string[] | null>(null)
@@ -293,14 +294,16 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
     if (uploading || !files.length) return
     const failed: string[] = []
     for (const [i, file] of files.entries()) {
-      setUploading(`${i + 1} / ${files.length} · ${file.name}`)
+      const label = `${i + 1} / ${files.length} · ${file.name}`
+      const progress = (fraction: number) => setUploading({ label, fraction })
+      progress(0)
       try {
-        await request(`/api/books?name=${encodeURIComponent(file.name)}`, 'POST', file)
+        await uploadBook(file, progress)
       } catch (e) {
         failed.push(`${file.name}：${message(e)}`)
       }
     }
-    setUploading('')
+    setUploading(undefined)
     setErrors(failed)
     selectTab(0)
     await refresh()
@@ -384,7 +387,7 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
       className="shell"
       onDragOver={(e) => {
         e.preventDefault()
-        if (!offline) setDrag(true)
+        if (!offline && !uploading) setDrag(true)
       }}
       onDrop={(e) => {
         e.preventDefault()
@@ -481,7 +484,13 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
         <div className="contents">
           {offline && <div className="banner">当前离线，仅显示保存在设备上的图书。联网后将同步进度和笔记。</div>}
           {saving && <div className="banner">正在处理离线副本 {saving}</div>}
-          {uploading && <div className="banner">正在导入 {uploading}</div>}
+          {uploading && (
+            <div className="banner import-progress">
+              <span role="status">正在导入 {uploading.label}</span>
+              <strong>{uploading.fraction < 1 ? `上传 ${percent(uploading.fraction)}` : '服务端处理中'}</strong>
+              <progress aria-label="图书导入进度" value={uploading.fraction < 1 ? uploading.fraction : undefined} />
+            </div>
+          )}
           {ready && home && !!books.length && (
             <section className="hero">
               {recent ? (

@@ -70,6 +70,27 @@ export class HttpError extends Error {
     super(text)
   }
 }
+function requestError(url: string, status: number, text: string) {
+  if (status === 401 && url !== '/api/session') window.dispatchEvent(new Event('expired'))
+  return new HttpError(status, text.trim() || '请求失败')
+}
+export function uploadBook(file: File, onProgress: (fraction: number) => void) {
+  const url = `/api/books?name=${encodeURIComponent(file.name)}`
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', url)
+    xhr.upload.onprogress = ({ loaded, total }) => {
+      if (total && loaded < total) onProgress(loaded / total)
+    }
+    xhr.upload.onload = () => onProgress(1)
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve()
+      else reject(requestError(url, xhr.status, xhr.responseText))
+    }
+    xhr.onerror = xhr.onabort = () => reject(new TypeError())
+    xhr.send(file)
+  })
+}
 export async function request(url: string, method = 'GET', body?: unknown) {
   const binary = body instanceof File
   const response = await fetch(url, {
@@ -78,10 +99,7 @@ export async function request(url: string, method = 'GET', body?: unknown) {
     body: binary ? body : JSON.stringify(body),
     keepalive: method === 'PUT' && !binary && url.endsWith('/progress'),
   })
-  if (!response.ok) {
-    if (response.status === 401 && url !== '/api/session') window.dispatchEvent(new Event('expired'))
-    throw new HttpError(response.status, (await response.text()).trim() || '请求失败')
-  }
+  if (!response.ok) throw requestError(url, response.status, await response.text())
   return response
 }
 export async function get<T>(url: string): Promise<T> {

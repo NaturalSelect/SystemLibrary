@@ -442,6 +442,7 @@ label .field {
 .hero-copy h1,
 .hero-copy p,
 .toolbar h1,
+.import-progress span,
 .banner {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -815,6 +816,23 @@ label .field {
   background: #efeada;
   color: #6c5936;
   margin-bottom: 18px;
+}
+.import-progress {
+  position: sticky;
+  top: calc(8px + env(safe-area-inset-top));
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  background: var(--mint);
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.import-progress progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 10px;
+  accent-color: var(--accent);
 }
 .toast {
   position: fixed;

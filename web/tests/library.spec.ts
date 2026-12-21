@@ -67,6 +67,38 @@ async function login(page: import('@playwright/test').Page) {
   return { button, open, exit, errors }
 }
 
+test('book import shows upload progress and waits for the server after a failed file', async ({ page, context }) => {
+  await page.setViewportSize({ width: 360, height: 740 })
+  const { errors } = await login(page)
+  const cdp = await context.newCDPSession(page)
+  await cdp.send('Network.emulateNetworkConditions', {
+    offline: false,
+    latency: 0,
+    downloadThroughput: -1,
+    uploadThroughput: 256 * 1024,
+  })
+  await cdp.send('Fetch.enable', {
+    patterns: [{ urlPattern: '*/api/books?name=progress*', requestStage: 'Response' }],
+  })
+  const name = `progress-${id}-long-book-title-for-mobile.txt`
+  await page
+    .locator('input[type=file]')
+    .setInputFiles([file('empty.txt', ''), file(name, paragraph.repeat(1200))])
+  const bar = page.getByRole('progressbar', { name: '图书导入进度' })
+  await expect(page.getByRole('status')).toContainText(`2 / 2 · ${name}`)
+  await expect(bar).toHaveAttribute('value', /^0\.\d+/)
+  await expect(page.getByText('服务端处理中')).toBeVisible()
+  await expect(bar).toBeVisible()
+  await expect(bar).not.toHaveAttribute('value')
+  await expect(page.locator('.topbar .import')).toBeDisabled()
+  await cdp.send('Fetch.disable')
+  await expect(bar).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toContainText('empty.txt：文件为空')
+  await expect(page.locator('.book-main')).toContainText(`progress-${id}`)
+  await expect(page.locator('.topbar .import')).toBeEnabled()
+  expect(errors).toEqual([])
+})
+
 test('desktop imports EPUB, text, Markdown and FB2 and resumes offline on mobile', async ({ page, context }) => {
   const { button, open, exit, errors } = await login(page)
   await page
