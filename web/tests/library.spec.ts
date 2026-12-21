@@ -652,6 +652,66 @@ test('PDF spread, ink and local OCR work without the network', async ({ page, co
   expect(errors).toEqual([])
 })
 
+test.describe('mobile page turns', () => {
+  test.use({ viewport: { width: 375, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
+
+  for (const format of ['epub', 'pdf']) {
+    test(`${format} accepts a short slow swipe in either direction`, async ({ page, context }) => {
+      const { open, button, errors } = await login(page)
+      const name = format === 'epub' ? title : `Swipe-${id}`
+      let bytes: Uint8Array = epub
+      if (format === 'pdf') {
+        const pdf = await PDFDocument.create()
+        for (let n = 1; n <= 3; n++) pdf.addPage().drawText(`Page ${n}`)
+        bytes = await pdf.save()
+      }
+      await page.locator('input[type=file]').setInputFiles(file(`${name}.${format}`, bytes))
+      await open(name)
+      const client = await context.newCDPSession(page)
+      async function swipe(dx: number, dy: number, finish: 'touchEnd' | 'touchCancel' = 'touchEnd') {
+        const start = Date.now() / 1000 - 0.32
+        for (const [i, part] of [0, 0.5, 0.9, 1].entries()) {
+          await client.send('Input.dispatchTouchEvent', {
+            type: i ? 'touchMove' : 'touchStart',
+            touchPoints: [{ x: 190 + dx * part, y: 360 + dy * part }],
+            timestamp: start + i * 0.08,
+          })
+        }
+        await client.send('Input.dispatchTouchEvent', { type: finish, touchPoints: [] })
+      }
+      const foot = page.locator('.running-foot')
+      await swipe(-24, 9)
+      await expect(foot).toHaveText(/^2 \//)
+      await swipe(-12, 0)
+      await expect(page.locator('.reader')).not.toHaveClass(/immersive/)
+      await swipe(-18, 0)
+      await swipe(-32, 60)
+      await swipe(-96, 0, 'touchCancel')
+      await expect(foot).toHaveText(/^2 \//)
+      await swipe(24, -9)
+      await expect(foot).toHaveText(/^1 \//)
+      await button('设置').tap()
+      await page.getByLabel('从右向左翻页').check()
+      await button('关闭面板').tap()
+      await swipe(24, 0)
+      await expect(foot).toHaveText(/^2 \//)
+      await swipe(-24, 0)
+      await expect(foot).toHaveText(/^1 \//)
+      if (format === 'pdf') {
+        await button('设置').tap()
+        await page.getByLabel('缩放').press('End')
+        await button('关闭面板').tap()
+        const offset = () => page.locator('.fixed-viewport').evaluate((el) => el.scrollLeft)
+        const before = await offset()
+        await swipe(96, 0)
+        await expect.poll(offset).toBeLessThan(before)
+        await expect(foot).toHaveText(/^1 \//)
+      }
+      expect(errors).toEqual([])
+    })
+  }
+})
+
 test('mobile flow direction, ruler, speech highlighting and auto scroll', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 780 })
   const { open, button, errors } = await login(page)

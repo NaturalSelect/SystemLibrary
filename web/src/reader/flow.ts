@@ -1,6 +1,6 @@
 import { View, type Item } from 'foliate-js/view.js'
 import { Overlayer } from 'foliate-js/overlayer.js'
-import { readingFont, type CreateEngine, type Entry, type Highlight, type Preferences } from './engine'
+import { canSwipe, finishSwipe, readingFont, type CreateEngine, type Entry, type Highlight, type Preferences } from './engine'
 
 function typography(css: string) {
   const sheet = new CSSStyleSheet()
@@ -119,42 +119,58 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
     })
   })
   view.addEventListener('external-link', (e) => e.preventDefault())
+  // NOTE: The chapter frame moves under the finger as the page follows a drag.
+  function viewportX(doc: Document, point: Touch | MouseEvent) {
+    return point.clientX + (doc.defaultView?.frameElement?.getBoundingClientRect().left ?? 0)
+  }
+  function bindSwipes(surface: HTMLElement) {
+    const r = view.renderer
+    const doc = surface.ownerDocument
+    let start: { x: number; y: number; origin?: number } | undefined
+    function cancel() {
+      if (start?.origin !== undefined) r.containerPosition = start.origin
+      start = undefined
+    }
+    function begin(e: TouchEvent) {
+      if (prefs.scroll) return
+      e.stopPropagation()
+      cancel()
+      if (e.touches.length !== 1 || !canSwipe(doc)) return
+      const touch = e.touches[0]
+      start = { x: viewportX(doc, touch), y: touch.clientY }
+      if (r.scrollProp === 'scrollLeft' && prefs.rtl === (r.dir === 'rtl')) start.origin = r.containerPosition
+    }
+    function drag(e: TouchEvent) {
+      if (prefs.scroll) return
+      e.stopPropagation()
+      if (start?.origin === undefined || !canSwipe(doc)) return
+      const dx = start.x - viewportX(doc, e.touches[0])
+      const dy = start.y - e.touches[0].clientY
+      if (Math.abs(dx) <= Math.abs(dy)) return
+      if (e.cancelable) e.preventDefault()
+      r.scrollBy(start.origin + dx - r.containerPosition, 0)
+    }
+    function release(e: TouchEvent) {
+      if (prefs.scroll) return
+      e.stopPropagation()
+      if (!start || !canSwipe(doc)) return cancel()
+      const end = e.changedTouches[0]
+      const side = finishSwipe(e, viewportX(doc, end) - start.x, end.clientY - start.y)
+      if (!side) return cancel()
+      // NOTE: Foliate projects velocity by one viewport. Commit the drag even when the finger slowed at release.
+      if (start.origin !== undefined) r.snap(side === 'right' ? 1 : -1, 0)
+      else events.tap(side)
+      start = undefined
+    }
+    // NOTE: Capture before Foliate's velocity-based gesture handlers on both the frame and the margins.
+    surface.addEventListener('touchstart', begin, true)
+    surface.addEventListener('touchmove', drag, { capture: true, passive: false })
+    surface.addEventListener('touchcancel', cancel, true)
+    surface.addEventListener('touchend', release, { capture: true, passive: false })
+  }
   view.addEventListener('load', (e) => {
     const { doc, index }: { doc: Document; index: number } = (e as CustomEvent).detail
-    let touch: Touch | undefined
-    doc.addEventListener(
-      'touchstart',
-      (e) => {
-        touch = !prefs.scroll && (prefs.rtl || prefs.vertical) && e.touches.length === 1 ? e.touches[0] : undefined
-        if (touch) e.stopPropagation()
-      },
-      true,
-    )
-    doc.addEventListener(
-      'touchmove',
-      (e) => {
-        if (touch) e.stopPropagation()
-      },
-      true,
-    )
-    doc.addEventListener('touchcancel', () => {
-      touch = undefined
-    })
-    doc.addEventListener(
-      'touchend',
-      (e) => {
-        if (!touch) return
-        e.stopPropagation()
-        const dx = e.changedTouches[0].screenX - touch.screenX
-        const dy = e.changedTouches[0].screenY - touch.screenY
-        touch = undefined
-        if (Math.abs(dx) > Math.max(42, Math.abs(dy)) && !doc.getSelection()?.toString()) {
-          e.preventDefault()
-          events.tap(dx < 0 ? 'right' : 'left')
-        }
-      },
-      { capture: true, passive: false },
-    )
+    bindSwipes(doc.documentElement)
     doc.addEventListener('keydown', (event) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return
       const copy = new KeyboardEvent('keydown', { key: event.key, shiftKey: event.shiftKey, cancelable: true })
@@ -171,8 +187,7 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
     doc.addEventListener('click', (event) => {
       if (event.defaultPrevented || doc.getSelection()?.toString()) return
       const rect = host.getBoundingClientRect()
-      const frame = doc.defaultView?.frameElement?.getBoundingClientRect()
-      const x = (event.clientX + (frame?.left ?? 0) - rect.x) / rect.width
+      const x = (viewportX(doc, event) - rect.x) / rect.width
       events.tap(x < 0.28 ? 'left' : x > 0.72 ? 'right' : 'center')
     })
   })
@@ -207,6 +222,7 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
       await view.open(book)
       if (disposed) return
       configure(prefs)
+      bindSwipes(view)
       toc.push(...flatten(view.book.toc ?? []))
       if (!toc.length)
         view.book.sections.forEach((_, i) =>

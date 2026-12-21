@@ -39,6 +39,18 @@ export function readingFont({ font, family }: Preferences) {
   if (font === 'monospace') return 'monospace, "Noto Sans SC Variable"'
   return 'system-ui, "Noto Sans SC Variable", sans-serif'
 }
+
+export function canSwipe(doc: Document) {
+  return (window.visualViewport?.scale ?? 1) <= 1 && doc.getSelection()?.isCollapsed
+}
+
+export function finishSwipe(event: TouchEvent, dx: number, dy: number) {
+  // NOTE: Browsers can synthesize a tap even after a short drag.
+  if (event.cancelable && Math.hypot(dx, dy) >= 10) event.preventDefault()
+  if (Math.abs(dx) < Math.max(20, Math.abs(dy) * 1.2)) return
+  return dx < 0 ? 'right' : 'left'
+}
+
 export type Events = {
   move: (position: Position) => void
   select: (selection: Selection | null) => void

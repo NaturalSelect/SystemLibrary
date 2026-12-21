@@ -12,6 +12,10 @@ declare module 'foliate-js/view.js' {
       page: number
       pages: number
       start: number
+      scrollProp: 'scrollLeft' | 'scrollTop'
+      containerPosition: number
+      scrollBy(dx: number, dy: number): void
+      snap(vx: number, vy: number): void
       size: number
       viewSize: number
       next(distance: number): Promise<void>

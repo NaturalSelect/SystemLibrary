@@ -7,7 +7,7 @@ import {
 } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import worker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { ZipReader, BlobReader, BlobWriter, type Entry as ZipEntry } from '@zip.js/zip.js'
-import { readingFont, type CreateEngine, type Entry, type Highlight, type Preferences } from './engine'
+import { canSwipe, finishSwipe, readingFont, type CreateEngine, type Entry, type Highlight, type Preferences } from './engine'
 import { pdfText, renderProse, textRanges, type TextRun } from './pdfText'
 import './fixed.css'
 
@@ -583,7 +583,10 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
   scroller.addEventListener(
     'touchstart',
     (e) => {
-      touch = e.touches.length === 1 && !(e.target as Element).closest('[data-ink]') ? e.touches[0] : undefined
+      touch =
+        e.touches.length === 1 && canSwipe(document) && !(e.target as Element).closest('[data-ink]')
+          ? e.touches[0]
+          : undefined
     },
     { passive: true },
   )
@@ -593,12 +596,10 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
   scroller.addEventListener('touchend', (e) => {
     const start = touch
     touch = undefined
-    if (!start || prefs.scroll || scroller.scrollWidth > scroller.clientWidth || window.getSelection()?.toString())
-      return
-    const dx = e.changedTouches[0].clientX - start.clientX
-    const dy = e.changedTouches[0].clientY - start.clientY
-    const forward = prefs.rtl ? dx > 0 : dx < 0
-    if (Math.abs(dx) > Math.max(55, Math.abs(dy) * 1.6)) turn(forward ? 1 : -1)
+    if (!start || prefs.scroll || scroller.scrollWidth > scroller.clientWidth || !canSwipe(document)) return
+    const end = e.changedTouches[0]
+    const side = finishSwipe(e, end.clientX - start.clientX, end.clientY - start.clientY)
+    if (side) events.tap(side)
   })
   scroller.addEventListener('click', (e) => {
     if (window.getSelection()?.toString()) return
