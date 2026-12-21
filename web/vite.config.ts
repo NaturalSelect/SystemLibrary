@@ -15,7 +15,23 @@ export default defineConfig({
         if (!id.includes('/foliate-js/')) return
         // NOTE: Resize and font callbacks can outlive the chapter frame they were scheduled for.
         if (id.endsWith('/paginator.js')) {
+          // NOTE: Only skip scroll events at the reported offset. Capture pending movement before the frame closes.
           code = code
+            .replace(
+              '#justAnchored = false',
+              `#reportedStart = 0
+              flushScroll() {
+                if (this.scrolled && this.#view?.document?.body && this.start !== this.#reportedStart)
+                  this.#afterScroll('scroll')
+              }`,
+            )
+            .replace(
+              "if (this.#justAnchored) this.#justAnchored = false\n                else this.#afterScroll('scroll')",
+              'this.flushScroll()',
+            )
+            .replace('else this.#justAnchored = true', 'this.#reportedStart = this.start')
+            // NOTE: Foliate excludes text exactly at the viewport edge, advancing one line on each reopen.
+            .replace('return this.#scrollTo(offset, reason)', 'return this.#scrollTo(Math.max(0, offset - 1), reason)')
             .replace(
               'if (!this.#view) return\n        this.#view.render',
               'if (!this.#view?.document?.body) return\n        this.#view.render',

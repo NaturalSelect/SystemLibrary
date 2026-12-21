@@ -371,6 +371,14 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
     alignHorizontal()
     return renderCurrent()
   }
+  function resizeLayout() {
+    const { scrollLeft, scrollTop, scrollWidth, scrollHeight, clientWidth, clientHeight } = scroller
+    const x = (scrollLeft + clientWidth / 2) / scrollWidth
+    const y = (scrollTop + clientHeight / 2) / scrollHeight
+    void layout()
+    if (scrollWidth > clientWidth) scroller.scrollLeft = x * scroller.scrollWidth - clientWidth / 2
+    if (!prefs.scroll && scrollHeight > clientHeight) scroller.scrollTop = y * scroller.scrollHeight - clientHeight / 2
+  }
   function focus(page: number) {
     if (speech && current !== page) highlightSpeech(0, 0)
     current = page
@@ -417,31 +425,34 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
     return false
   }
   let frame = 0
+  function flushScroll() {
+    if (disposed || !ready || !prefs.scroll || anchoredTop === scroller.scrollTop) return
+    anchoredTop = undefined
+    const y = scroller.scrollTop + scroller.clientHeight * 0.3
+    let low = 0,
+      high = list.length - 1
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2)
+      if (list[mid].offsetTop <= y) low = mid
+      else high = mid - 1
+    }
+    const page = atEnd() ? count : low + 1
+    if (current !== page) {
+      focus(page)
+      relocate()
+    }
+  }
   scroller.addEventListener('scroll', () => {
     if (!prefs.scroll || frame) return
     frame = requestAnimationFrame(() => {
       frame = 0
-      if (disposed || !ready || !prefs.scroll || anchoredTop === scroller.scrollTop) return
-      anchoredTop = undefined
-      const y = scroller.scrollTop + scroller.clientHeight * 0.3
-      let low = 0,
-        high = list.length - 1
-      while (low < high) {
-        const mid = Math.ceil((low + high) / 2)
-        if (list[mid].offsetTop <= y) low = mid
-        else high = mid - 1
-      }
-      const page = atEnd() ? count : low + 1
-      if (current !== page) {
-        focus(page)
-        relocate()
-      }
+      flushScroll()
     })
   })
   let size = `${host.clientWidth}:${host.clientHeight}`
   const resize = new ResizeObserver(() => {
     const next = `${host.clientWidth}:${host.clientHeight}`
-    if (size !== next && ready) void layout()
+    if (size !== next && ready) resizeLayout()
     size = next
   })
   resize.observe(host)
@@ -496,6 +507,9 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
   if (!comic) document.addEventListener('selectionchange', selection)
   return {
     toc,
+    currentEntry: () => toc.findLast((entry) => pageNumber(entry.target) <= current),
+    clearSelection: () => window.getSelection()?.removeAllRanges(),
+    flushScroll,
     async open(locator) {
       if (comic) {
         archive = new ZipReader(new BlobReader(file), { useWebWorkers: false })
@@ -544,24 +558,25 @@ export const createFixed: CreateEngine = (host, file, initial, events) => {
       }
     },
     go(value) {
-      show(typeof value === 'number' ? Math.ceil(value * count) : pageNumber(value))
+      show(typeof value === 'number' ? value : pageNumber(value))
     },
     turn,
     scrollBy,
-    pageCount: () => count,
+    pages: () => ({ current, count }),
     pageImage: () => focusedPage()?.image,
     highlightSpeech,
     configure(next: Preferences) {
       const changed =
         next.scroll !== prefs.scroll ||
-        next.zoom !== prefs.zoom ||
         next.rotation !== prefs.rotation ||
         next.crop !== prefs.crop ||
         spread(next) !== spread() ||
         (spread(next) && next.rtl !== prefs.rtl)
       if (speech && spread() !== spread(next)) highlightSpeech(0, 0)
+      const zoomed = next.zoom !== prefs.zoom
       prefs = next
       if (changed && ready) void layout()
+      else if (zoomed && ready) resizeLayout()
     },
     async *search(query, signal) {
       if (comic) return

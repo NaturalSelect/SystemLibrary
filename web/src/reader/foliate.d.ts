@@ -8,6 +8,7 @@ declare module 'foliate-js/view.js' {
     book: { toc?: Item[]; sections: unknown[]; destroy?: () => void }
     renderer: HTMLElement & {
       setStyles?: (css: string) => void
+      flushScroll?: () => void
       page: number
       pages: number
       start: number
@@ -26,6 +27,7 @@ declare module 'foliate-js/view.js' {
     open(book: unknown): Promise<void>
     init(options: { lastLocation: string }): Promise<void>
     close(): void
+    deselect(): void
     next(): Promise<void>
     prev(): Promise<void>
     goTo(target: number | string): Promise<unknown>

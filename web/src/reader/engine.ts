@@ -40,6 +40,9 @@ export type Events = {
 }
 export interface Engine {
   toc: Entry[]
+  currentEntry: () => Entry | undefined
+  clearSelection: () => void
+  flushScroll: () => void
   open: (locator: string) => Promise<void>
   go: (target: string | number) => void
   turn: (delta: -1 | 1) => void
@@ -48,7 +51,7 @@ export interface Engine {
   highlight: (marks: Highlight[]) => void
   text: () => string
   scrollBy?: (pixels: number) => boolean
-  pageCount?: () => number
+  pages?: () => { current: number; count: number }
   pageImage?: () => HTMLCanvasElement | HTMLImageElement | undefined
   highlightSpeech?: (start: number, end: number) => void
   destroy: () => void

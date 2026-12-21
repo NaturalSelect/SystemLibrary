@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   ArrowLeft,
   Bookmark,
@@ -18,6 +18,7 @@ import {
   Search,
   Settings2,
   Timer,
+  Undo2,
   X,
 } from 'lucide-react'
 import {
@@ -82,6 +83,8 @@ export default function Reader({
   const [prefs, setPrefs] = useState({ ...defaults, ...user.preferences })
   const [position, setPosition] = useState(book.progress)
   const [drag, setDrag] = useState<number>()
+  const [returnTo, setReturnTo] = useState(target ? book.progress.locator : '')
+  const currentEntry = useRef<HTMLButtonElement>(null)
   const [marks, setMarks] = useState<Mark[]>([])
   const [selection, setSelection] = useState<Selection | null>(null)
   const [editing, setEditing] = useState<Mark | null>(null)
@@ -117,8 +120,13 @@ export default function Reader({
     setLookup(quote)
     show('study')
   }
-  function speak(text: string) {
+  function clearSelection() {
+    if (!selection) return
+    engine.current?.clearSelection()
     setSelection(null)
+  }
+  function speak(text: string) {
+    clearSelection()
     setPanel(null)
     aids.start({ kind: 'speech', text })
   }
@@ -128,19 +136,23 @@ export default function Reader({
   }
   function navigate(target: string | number) {
     setPanel(null)
-    setSelection(null)
+    clearSelection()
+    setReturnTo(target === returnTo ? '' : position.locator)
     engine.current?.go(target)
   }
   function turn(delta: -1 | 1) {
-    setSelection(null)
+    clearSelection()
     engine.current?.turn(delta)
   }
   function show(name: Panel) {
     setPanel((p) => (p === name ? null : name))
     setChrome(true)
-    setSelection(null)
+    clearSelection()
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (panel === 'toc') currentEntry.current?.scrollIntoView({ block: 'center' })
+  }, [panel])
+  useLayoutEffect(() => {
     setReady(false)
     let cancelled = false
     let last: Position | undefined
@@ -154,6 +166,7 @@ export default function Reader({
       tick = document.hidden ? 0 : now
     }
     function flush() {
+      if (last) engine.current?.flushScroll()
       account()
       if (!last || (!changed && seconds < 1)) return
       changed = false
@@ -224,13 +237,14 @@ export default function Reader({
     }
     window.addEventListener('online', reconnect)
     return () => {
+      // NOTE: The final scroll position needs the chapter frame still attached.
+      flush()
       cancelled = true
       clearInterval(interval)
       clearTimeout(debounce)
       document.removeEventListener('visibilitychange', flush)
       window.removeEventListener('pagehide', flush)
       window.removeEventListener('online', reconnect)
-      flush()
       void updateCopy(book)
       engine.current?.destroy()
       engine.current = null
@@ -261,22 +275,25 @@ export default function Reader({
   }, [prefs])
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (editing || e.metaKey || e.ctrlKey || e.altKey) return
+      if (editing || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
       if (e.key === 'Escape') {
         if (panel) setPanel(null)
-        else setChrome((v) => !v)
+        else if (selection) clearSelection()
+        else if (drawing) setDrawing(false)
+        else if (ready) setChrome((v) => !v)
         return
       }
-      if (panel || (e.target as HTMLElement)?.tagName === 'INPUT') return
+      if (!ready || panel || drawing) return
+      if (e.key === ' ' && e.target instanceof HTMLButtonElement) return
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') tap(e.key === 'ArrowLeft' ? 'left' : 'right')
-      else if (['ArrowUp', 'PageUp'].includes(e.key)) turn(-1)
+      else if (['ArrowUp', 'PageUp'].includes(e.key) || (e.key === ' ' && e.shiftKey)) turn(-1)
       else if (['ArrowDown', 'PageDown', ' '].includes(e.key)) turn(1)
       else return
       e.preventDefault()
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [editing, panel])
+  }, [editing, panel, drawing, ready, selection])
   useEffect(() => {
     if (panel !== 'search' || !query.trim()) {
       setSearching(false)
@@ -321,11 +338,21 @@ export default function Reader({
   async function changeMark(mark: Mark, remove = false) {
     const synced = await writeMark(book, mark, remove)
     setMarks((existing) => applyMark(existing, mark, remove))
-    setSelection(null)
+    clearSelection()
     notify(!synced ? '已保存到本机，联网后同步' : remove ? '已移除' : '标注已保存')
   }
   const markAction = (m: Mark, remove = false) => changeMark(m, remove).catch((e) => notify(message(e)))
   const list = panel === 'toc' ? engine.current?.toc : results
+  const chapter = panel === 'toc' ? engine.current?.currentEntry() : undefined
+  const pages = ready ? engine.current?.pages?.() : undefined
+  const max = pages?.count ?? 1000
+  const value = pages?.current ?? Math.round((position.fraction || 0) * max)
+  const preview = drag !== undefined && pages ? `${drag} / ${max}` : position.label
+  const progress = percent(drag === undefined ? position.fraction : drag / max)
+  function seek() {
+    if (drag !== undefined && drag !== value) navigate(pages ? drag : drag / max)
+    setDrag(undefined)
+  }
   return (
     <main
       className={`reader ${chrome || !ready ? '' : 'immersive'}`}
@@ -358,7 +385,7 @@ export default function Reader({
           )}
         </div>
       )}
-      <header className="read-top">
+      <header className="read-top" inert={!chrome || !!panel}>
         <Icon icon={ArrowLeft} label="返回书库" onClick={exit} />
         <div className="read-title">
           <b>{book.title}</b>
@@ -408,30 +435,30 @@ export default function Reader({
         )}
       </header>
       {ready && (
-        <footer className="read-bottom">
+        <footer className="read-bottom" inert={!chrome || !!panel}>
           <div className="scrub" dir={prefs.rtl ? 'rtl' : 'ltr'}>
             <Icon icon={prefs.rtl ? ChevronRight : ChevronLeft} label="上一页" onClick={() => turn(-1)} />
+            {returnTo && (
+              <Icon icon={Undo2} label="返回跳转前的位置" onClick={() => navigate(returnTo)} />
+            )}
             <input
               aria-label="阅读进度"
+              aria-valuetext={pages ? `第 ${drag ?? value} 页，共 ${max} 页` : progress}
               type="range"
-              min={0}
-              max={1000}
-              value={drag ?? Math.round((position.fraction || 0) * 1000)}
-              onChange={(e) => {
-                const n = Number(e.target.value)
-                if (e.nativeEvent.type === 'input') setDrag(n)
-              }}
-              onPointerUp={(e) => {
-                navigate(Number(e.currentTarget.value) / 1000)
-                setDrag(undefined)
-              }}
+              min={pages ? 1 : 0}
+              max={max}
+              value={drag ?? value}
+              onChange={(e) => setDrag(e.currentTarget.valueAsNumber)}
+              onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+              onPointerUp={seek}
               onPointerCancel={() => setDrag(undefined)}
-              onKeyUp={(e) => {
-                navigate(Number(e.currentTarget.value) / 1000)
-                setDrag(undefined)
-              }}
+              onBlur={() => setDrag(undefined)}
+              onKeyUp={seek}
             />
-            <small>{percent(drag === undefined ? position.fraction : drag / 1000)}</small>
+            <small dir="ltr">
+              {pages && <span>{preview}</span>}
+              {progress}
+            </small>
             <Icon icon={prefs.rtl ? ChevronLeft : ChevronRight} label="下一页" onClick={() => turn(1)} />
           </div>
           <div className="read-actions">
@@ -485,7 +512,7 @@ export default function Reader({
               }
             />
           )}
-          <Icon icon={X} label="取消选择" onClick={() => setSelection(null)} />
+          <Icon icon={X} label="取消选择" onClick={clearSelection} />
           <div className="row">
             <button
               onClick={() => {
@@ -508,6 +535,26 @@ export default function Reader({
             <header>
               <h2>{panels[panel]}</h2>
               <Icon icon={X} label="关闭面板" onClick={() => setPanel(null)} />
+              {panel === 'toc' && pages && (
+                <form
+                  className="row"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    navigate(Number(new FormData(e.currentTarget).get('page')))
+                  }}
+                >
+                  <input
+                    aria-label="页码"
+                    type="number"
+                    name="page"
+                    placeholder={`共 ${pages.count} 页`}
+                    min={1}
+                    max={pages.count}
+                    required
+                  />
+                  <button className="soft">跳页</button>
+                </form>
+              )}
             </header>
             {panel === 'settings' && <Settings value={prefs} onChange={setPrefs} fixed={fixed} comic={comic} />}
             {panel === 'timer' && (
@@ -536,25 +583,6 @@ export default function Reader({
                 }
               />
             )}
-            {panel === 'toc' && fixed && (
-              <form
-                className="row"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  navigate(`page:${new FormData(e.currentTarget).get('page')}`)
-                }}
-              >
-                <input
-                  aria-label="页码"
-                  type="number"
-                  name="page"
-                  min={1}
-                  max={engine.current?.pageCount?.()}
-                  required
-                />
-                <button className="soft">跳页</button>
-              </form>
-            )}
             {panel === 'search' && (
               <>
                 <input
@@ -580,7 +608,9 @@ export default function Reader({
             {(panel === 'toc' || panel === 'search') &&
               list?.map((item, i) => (
                 <button
-                  className={`entry ${item.label === position.chapter ? 'current' : ''}`}
+                  ref={item === chapter ? currentEntry : undefined}
+                  aria-current={item === chapter ? 'location' : undefined}
+                  className={`entry ${item === chapter ? 'current' : ''}`}
                   key={i}
                   style={{ paddingLeft: 12 + Math.min(item.depth, 6) * 14 }}
                   onClick={() => navigate(item.target)}

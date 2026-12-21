@@ -164,7 +164,7 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
     )
     doc.addEventListener('keydown', (event) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return
-      const copy = new KeyboardEvent('keydown', { key: event.key, cancelable: true })
+      const copy = new KeyboardEvent('keydown', { key: event.key, shiftKey: event.shiftKey, cancelable: true })
       if (!window.dispatchEvent(copy)) event.preventDefault()
     })
     doc.addEventListener('selectionchange', () => {
@@ -183,6 +183,10 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
       events.tap(x < 0.28 ? 'left' : x > 0.72 ? 'right' : 'center')
     })
   })
+  function atScrollEnd() {
+    const r = view.renderer
+    return r.start + r.size >= r.viewSize - 2 && r.atEnd
+  }
   view.addEventListener('relocate', () => {
     const loc = view.lastLocation
     if (!loc?.cfi || disposed) return
@@ -192,10 +196,17 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
       !prefs.scroll && r.pages > 2
         ? `${r.page} / ${r.pages - 2}`
         : `${(loc.section?.current ?? 0) + 1} / ${loc.section?.total ?? 1} 节`
-    events.move({ locator: loc.cfi, fraction: Math.min(1, Math.max(0, loc.fraction || 0)), chapter, label })
+    const fraction = prefs.scroll && atScrollEnd() ? 1 : Math.min(1, Math.max(0, loc.fraction || 0))
+    events.move({ locator: loc.cfi, fraction, chapter, label })
   })
   return {
     toc,
+    currentEntry() {
+      const loc = view.lastLocation
+      return loc?.tocItem ? toc.find((item) => item.target === loc.tocItem?.href) : toc[loc?.section?.current ?? 0]
+    },
+    clearSelection: () => view.deselect(),
+    flushScroll: () => view.renderer?.flushScroll?.(),
     configure,
     async open(locator) {
       const book = /\.(txt|md|html)$/.test(file.name) ? await (await import('./text')).textBook(file) : file
@@ -245,9 +256,8 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
       if (sentence) win.CSS.highlights.set('speech', new win.Highlight(sentence))
     },
     scrollBy(pixels) {
-      const r = view.renderer
-      if (r.start + r.size >= r.viewSize - 2 && r.atEnd) return false
-      void r.next(pixels)
+      if (atScrollEnd()) return false
+      void view.renderer.next(pixels)
       return true
     },
     destroy() {

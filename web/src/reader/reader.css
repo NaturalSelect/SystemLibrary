@@ -35,6 +35,9 @@
   --top: calc(62px + env(safe-area-inset-top));
   --bottom: calc(94px + env(safe-area-inset-bottom));
 }
+.reader + .toast {
+  bottom: calc(106px + env(safe-area-inset-bottom));
+}
 .read-host {
   position: absolute;
   inset: var(--top) env(safe-area-inset-right) var(--bottom) env(safe-area-inset-left);
@@ -143,6 +146,19 @@
 .scrub input {
   flex: 1;
   min-width: 0;
+  touch-action: none;
+}
+.scrub small {
+  min-width: 4ch;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.scrub small span {
+  display: block;
+  min-width: 8ch;
+  color: var(--ink);
+  white-space: nowrap;
 }
 .reader input[type='range'] {
   padding: 0;
@@ -183,17 +199,27 @@
   top: 0;
   bottom: 0;
   width: min(390px, 90vw);
-  padding: calc(20px + env(safe-area-inset-top)) 24px calc(20px + env(safe-area-inset-bottom));
+  padding: 0 24px calc(20px + env(safe-area-inset-bottom));
   background: var(--paper);
   box-shadow: 0 0 50px #0001;
   overflow: auto;
   overscroll-behavior: contain;
 }
 .reader-panel header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 20px;
+  flex-wrap: wrap;
+  padding: calc(16px + env(safe-area-inset-top)) 0 12px;
+  margin-bottom: 8px;
+}
+.reader-panel header form {
+  flex: 0 0 100%;
+  margin-top: 8px;
 }
 .reader-panel .entry {
   display: block;
@@ -438,9 +464,10 @@ blockquote {
   }
   .scrub {
     padding-inline: 4px;
+    gap: 4px;
   }
 }
-@media (max-height: 500px) {
+@media (max-height: 500px) and (min-width: 640px) {
   .reader {
     --top: 44px;
     --bottom: 52px;
