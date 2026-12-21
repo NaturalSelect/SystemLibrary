@@ -90,6 +90,8 @@ func (s *server) routes() http.Handler {
 		"PUT /api/password":                   s.password,
 		"PUT /api/preferences":                s.preferences,
 		"GET /api/library":                    s.library,
+		"GET /api/marks":                      s.allMarks,
+		"GET /api/books/{id}/rendition":       s.rendition,
 		"POST /api/books":                     s.upload,
 		"PUT /api/books/{id}":                 s.editBook,
 		"DELETE /api/books/{id}":              s.removeBook,

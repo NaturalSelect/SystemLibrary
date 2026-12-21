@@ -29,6 +29,18 @@ function file(name: string, data: Uint8Array | string) {
   return { name, mimeType: 'application/octet-stream', buffer: Buffer.from(data) }
 }
 
+const reader = () => ({ name: `reader-${id}-${test.info().testId}`, password: `reader-${id}-test` })
+
+test.beforeEach(async ({ request }) => {
+  const session = await request.post('/api/session', {
+    data: { name: 'admin', password: process.env.ADMIN_PASSWORD },
+  })
+  expect(session.ok()).toBe(true)
+  const created = await request.post('/api/users', { data: reader() })
+  expect(created.ok()).toBe(true)
+  await request.delete('/api/session')
+})
+
 async function login(page: import('@playwright/test').Page) {
   const errors: Error[] = []
   page.on('pageerror', (e) => {
@@ -49,8 +61,8 @@ async function login(page: import('@playwright/test').Page) {
     await expect(page.locator('.books')).toBeVisible()
   }
   await page.goto('/')
-  await page.getByPlaceholder('输入用户名').fill('admin')
-  await page.getByPlaceholder('输入密码').fill(process.env.ADMIN_PASSWORD!)
+  await page.getByPlaceholder('输入用户名').fill(reader().name)
+  await page.getByPlaceholder('输入密码').fill(reader().password)
   await button('进入书库').click()
   return { button, open, exit, errors }
 }
@@ -264,6 +276,227 @@ test('two independent sessions share highlights and resolve concurrent progress 
   await expect(page.locator('.read-title')).toContainText('第三章')
   expect([...first.errors, ...second.errors]).toEqual([])
   await other.close()
+})
+
+test('HTML rendition, typography, local study tools and note portability', async ({ page }) => {
+  const { button, open, exit, errors } = await login(page)
+  const name = `Study-${id}`
+  const html = `<html><head><title>${name}</title></head><body><h1>First</h1><p>river</p><p>${paragraph}</p><script>throw Error('unexpected')</script><h1>Second</h1><p>${id}</p></body></html>`
+  await page.locator('input[type=file]').setInputFiles(file(`${name}.html`, html))
+  await open(name)
+  const book = page.url().split('#read/')[1]
+  expect(await (await page.request.get(`/api/books/${book}/file`)).text()).toBe(html)
+  await button('设置').click()
+  await page.getByLabel('中文竖排').check()
+  await expect(page.locator('.read-bottom')).toBeVisible()
+  const writing = () =>
+    page.evaluate(() => {
+      const doc = document.querySelector('foliate-view')?.renderer?.getContents()[0]?.doc
+      return doc?.body && doc.defaultView.getComputedStyle(doc.body).writingMode
+    })
+  await expect.poll(writing).toBe('vertical-rl')
+  await page.getByLabel('中文竖排').uncheck()
+  await expect.poll(writing).toBe('horizontal-tb')
+  await page.locator('.settings textarea').fill('p { text-indent: 2em; }')
+  await expect
+    .poll(() =>
+      page
+        .frames()[1]
+        .locator('p')
+        .first()
+        .evaluate((el) => getComputedStyle(el).textIndent),
+    )
+    .toBe('40px')
+  await button('恢复默认').click()
+  await button('关闭面板').click()
+  await button('工具').click()
+  await button('本机词典').click()
+  await page.locator('.reader-panel input[type=file]').setInputFiles(file('words.tsv', 'river\t河流'))
+  await expect(page.locator('.reader-panel')).toContainText('已导入 1 行')
+  await button('关闭面板').click()
+  const select = () =>
+    page
+      .frames()[1]
+      .locator('p')
+      .first()
+      .evaluate((el) => {
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.selectAllChildren(el)
+      })
+  await select()
+  await button('查词').click()
+  await expect(page.locator('.result')).toHaveText('河流')
+  await button('关闭面板').click()
+  await select()
+  await button('波浪线').click()
+  await button('写想法').click()
+  await page.getByLabel('笔记标签').fill(`test-${id}，河流`)
+  await page.locator('dialog textarea').fill('=1+1, "quote"\nnext line')
+  await button('保存标注').click()
+  await button('笔记').click()
+  await expect(page.locator('.note')).toContainText('#河流')
+  for (const format of ['csv', 'json']) {
+    await page.getByLabel('笔记导出格式').selectOption(format)
+    const pending = page.waitForEvent('download')
+    await button('导出笔记').click()
+    const path = await (await pending).path()
+    const content = readFileSync(path, 'utf8')
+    if (format === 'csv') expect(content).toContain("'=1+1")
+    else expect(JSON.parse(content)[0].style).toBe('wave')
+    page.once('dialog', (d) => d.accept())
+    await button('删除标注').click()
+    await expect(page.locator('.note')).toHaveCount(0)
+    const upload = page.locator('.reader-panel input[type=file]')
+    await upload.setInputFiles(file(`notes.${format}`, content))
+    await expect(page.locator('.reader-panel')).toContainText('已导入 1 条')
+    await upload.setInputFiles(file(`notes.${format}`, content))
+    await expect(page.locator('.reader-panel')).toContainText('已导入 0 条')
+  }
+  await button('关闭面板').click()
+  await exit()
+  await button('全部笔记').click()
+  await page.getByLabel('搜索全部笔记').fill(`test-${id}`)
+  await expect(page.locator('.all-notes article')).toHaveCount(1)
+  await page.locator('.all-notes article b').click()
+  await expect(page.locator('.read-bottom')).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('bulk copies and offline HTML reading', async ({ page, context }) => {
+  const { button, open, exit, errors } = await login(page)
+  const name = `Cached-${id}`
+  await page
+    .locator('input[type=file]')
+    .setInputFiles([
+      file(`${name}.htm`, `<h1>${name}</h1><p>Readable offline.</p>`),
+      file(`${name}-2.txt`, `extra ${id}`),
+    ])
+  await expect(page.locator('.book-main').filter({ hasText: name })).toHaveCount(2)
+  await page.getByPlaceholder('搜索书名、作者、标签…').fill(name)
+  await button('筛选').click()
+  await page.getByText('批量加入书架 / 离线管理').click()
+  await button('全选当前').click()
+  await button('批量离线').click()
+  await expect(button('批量离线')).toHaveCount(0)
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
+  await context.setOffline(true)
+  await page.reload()
+  await expect(page.locator('.book-main')).toHaveCount(2)
+  await open(`${name}HTM`)
+  await expect(page.frames()[1].locator('body')).toContainText('Readable offline.')
+  await exit()
+  await context.setOffline(false)
+  await expect(page.locator('.banner')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('PDF spread, ink and local OCR work without the network', async ({ page, context }) => {
+  const { open, button, errors } = await login(page)
+  const name = `Scan-${id}`
+  const pdf = await PDFDocument.create()
+  for (const text of ['LOCAL READING', 'SECOND PAGE', 'THIRD PAGE'])
+    pdf.addPage([600, 700]).drawText(text, { x: 60, y: 520, size: 44 })
+  pdf.setSubject(id)
+  await page.locator('input[type=file]').setInputFiles(file(`${name}.pdf`, await pdf.save()))
+  await button(`详情：${name}`).click()
+  await button('保存到设备').click()
+  await expect(button('移除离线副本')).toBeVisible()
+  await button('关闭').click()
+  await open(name)
+  await expect(page.locator('.fixed-page canvas')).toBeVisible()
+  await button('工具').click()
+  await button('手绘批注').click()
+  const ink = page.locator('[data-ink="page:1"]')
+  const rect = (await ink.boundingBox())!
+  const x = rect.x + rect.width / 2,
+    y = rect.y + rect.height / 2
+  await page.mouse.move(x - 60, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 50, y + 10, { steps: 15 })
+  await page.mouse.up()
+  await expect(ink.locator('polyline[points]')).toHaveCount(1)
+  await button('完成手绘').click()
+  await button('设置').click()
+  await page.getByLabel('双页显示').check()
+  await page.getByText('顺时针旋转').click()
+  await expect(page.locator('.fixed-page')).toHaveCount(2)
+  await expect(ink.locator('polyline[points]')).toHaveCount(1)
+  await button('恢复默认').click()
+  await button('关闭面板').click()
+  await button('目录').click()
+  await page.getByLabel('页码').fill('3')
+  await button('跳页').click()
+  await expect(page.locator('.running-foot')).toContainText('3 / 3')
+  await button('笔记').click()
+  await page.locator('.note-text').click()
+  await expect(page.locator('.running-foot')).toContainText('1 / 3')
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true))
+  await context.setOffline(true)
+  await page.reload()
+  await expect(ink.locator('polyline[points]')).toHaveCount(1)
+  await button('工具').click()
+  await button('本机识别当前页 · OCR').click()
+  await expect(page.getByLabel('识别结果')).toHaveValue(/LOCAL\s*READING/i, { timeout: 25000 })
+  await context.setOffline(false)
+  expect(errors).toEqual([])
+})
+
+test('mobile flow direction, ruler, speech highlighting and auto scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 780 })
+  const { open, button, errors } = await login(page)
+  const name = `Aids-${id}`
+  await page.locator('input[type=file]').setInputFiles(file(`${name}.txt`, `${paragraph.repeat(15)} ${id}`))
+  await open(name)
+  await expect
+    .poll(() => page.locator('.read-actions').evaluate((el) => el.scrollWidth <= el.clientWidth))
+    .toBe(true)
+  await button('设置').click()
+  await button('恢复默认').click()
+  await page.getByLabel('从右向左翻页').check()
+  await button('关闭面板').click()
+  await page.keyboard.press('ArrowLeft')
+  await expect(page.locator('.running-foot')).toContainText('2 /')
+  await page.evaluate(() => {
+    speechSynthesis.speak = () => {}
+    speechSynthesis.cancel = () => {}
+  })
+  await button('朗读').click()
+  const speaking = () => page.frames()[1].evaluate(() => CSS.highlights.has('speech'))
+  await expect.poll(speaking).toBe(true)
+  await button('停止朗读').click()
+  await expect.poll(speaking).toBe(false)
+  await button('定时翻页').click()
+  await page.getByText('开启阅读标尺').click()
+  await expect(page.locator('.read-ruler')).toBeVisible()
+  await button('定时翻页').click()
+  await button('40').click()
+  const offset = () => page.evaluate(() => document.querySelector('foliate-view').renderer.start)
+  const before = await offset()
+  await expect.poll(offset).toBeGreaterThan(before + 20)
+  await button('定时翻页').click()
+  await button('停止自动阅读').click()
+  await button('设置').click()
+  await button('恢复默认').click()
+  await button('关闭面板').click()
+  expect(errors).toEqual([])
+})
+
+test('DjVu file decodes locally and searches its text layer', async ({ page }) => {
+  const { open, button, errors } = await login(page)
+  const bytes = Buffer.from(
+    '41542654464f524d00000029444a5655494e464f0000000a012c00c818002c011601545854610000000b000008',
+    'hex',
+  )
+  const name = `Djvu-${id}`
+  await page
+    .locator('input[type=file]')
+    .setInputFiles(file(`${name}.djvu`, Buffer.concat([bytes, Buffer.from(id)])))
+  await open(name)
+  await expect(page.locator('.fixed-page canvas')).toHaveAttribute('width', '200')
+  await button('搜索').click()
+  await page.getByPlaceholder('搜索全书…').fill(id)
+  await expect(page.locator('.entry')).toContainText(id)
+  expect(errors).toEqual([])
 })
 
 async function resume(

@@ -343,7 +343,24 @@ label .field {
   --side: 240px;
   --pad: clamp(26px, 4vw, 68px);
 }
+.all-notes article {
+  background: white;
+  border-radius: 12px;
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+.all-notes article > button {
+  display: block;
+  text-align: left;
+  width: 100%;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+.all-notes .row {
+  justify-content: end;
+}
 .sidebar {
+  overflow: auto;
   display: flex;
   flex-direction: column;
   position: fixed;
@@ -564,10 +581,10 @@ label .field {
   background: #e4ede7;
   border-radius: 14px;
   z-index: 2;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 .bulk input {
-  flex: 1;
+  flex: 1 1 180px;
 }
 .empty {
   border: 1.5px dashed #cfdad1;

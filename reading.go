@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -67,24 +68,70 @@ func (s *server) marks(w http.ResponseWriter, r *http.Request, u user) error {
 	return reply(w, marks)
 }
 
+func (s *server) allMarks(w http.ResponseWriter, r *http.Request, u user) error {
+	var result json.RawMessage
+	err := s.db.QueryRow(r.Context(), `SELECT coalesce(json_agg(m ORDER BY m.created DESC),'[]') FROM marks m JOIN books b ON b.id=m.book WHERE b.owner=$1`, u.ID).Scan(&result)
+	if err != nil {
+		return err
+	}
+	return reply(w, result)
+}
+
 var colorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+var markID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,100}$`)
+var inkPage = regexp.MustCompile(`^page:[1-9][0-9]{0,6}$`)
+var inkPoint = regexp.MustCompile(`^([0-9]{1,4}|10000),([0-9]{1,4}|10000)$`)
+
+func validMark(id, locator, color, style string, tags []string) bool {
+	if !markID.MatchString(id) || !colorPattern.MatchString(color) || len(tags) > 32 {
+		return false
+	}
+	for _, tag := range tags {
+		if len(tag) > 128 || strings.TrimSpace(tag) == "" {
+			return false
+		}
+	}
+	switch style {
+	case "highlight", "underline", "strike", "wave":
+		return true
+	case "ink":
+		page, path, ok := strings.Cut(locator, "#ink:")
+		if !ok || !inkPage.MatchString(page) || len(path) > 50000 {
+			return false
+		}
+		count := 0
+		for point := range strings.SplitSeq(path, " ") {
+			if !inkPoint.MatchString(point) {
+				return false
+			}
+			count++
+		}
+		return count >= 2 && count <= 4000
+	}
+	return false
+}
 
 func (s *server) saveMark(w http.ResponseWriter, r *http.Request, u user) error {
 	var mark struct {
 		position
-		Quote, Color, Note string
+		Quote, Color, Note, Style string
+		Tags                      []string
 	}
 	if err := decode(w, r, &mark); err != nil {
 		return err
 	}
-	if !mark.valid() || !colorPattern.MatchString(mark.Color) || len(r.PathValue("mark")) > 100 {
-		return invalid("无效的标注")
+	style := mark.Style
+	if style == "" {
+		style = "highlight"
+	}
+	if !mark.valid() || !validMark(r.PathValue("mark"), mark.Locator, mark.Color, style, mark.Tags) {
+		return invalid("无效的标注、样式或标签")
 	}
 	var id string
-	return s.db.QueryRow(r.Context(), `INSERT INTO marks(id,book,locator,fraction,chapter,quote,color,note)
-		SELECT $1,id,$2,$3,$4,$5,$6,$7 FROM books WHERE id=$8 AND owner=$9
-		ON CONFLICT(id) DO UPDATE SET color=excluded.color,note=excluded.note WHERE marks.book=excluded.book RETURNING id`,
-		r.PathValue("mark"), mark.Locator, mark.Fraction, mark.Chapter, mark.Quote, mark.Color, mark.Note, r.PathValue("id"), u.ID).Scan(&id)
+	return s.db.QueryRow(r.Context(), `INSERT INTO marks(id,book,locator,fraction,chapter,quote,color,note,style,tags)
+ SELECT $1,id,$2,$3,$4,$5,$6,$7,coalesce(nullif($10,''),'highlight'),coalesce($11::text[],'{}') FROM books WHERE id=$8 AND owner=$9
+ ON CONFLICT(id) DO UPDATE SET color=excluded.color,note=excluded.note,style=coalesce(nullif($10,''),marks.style),tags=coalesce($11,marks.tags) WHERE marks.book=excluded.book RETURNING id`,
+		r.PathValue("mark"), mark.Locator, mark.Fraction, mark.Chapter, mark.Quote, mark.Color, mark.Note, r.PathValue("id"), u.ID, mark.Style, mark.Tags).Scan(&id)
 }
 
 func (s *server) deleteMark(w http.ResponseWriter, r *http.Request, u user) error {

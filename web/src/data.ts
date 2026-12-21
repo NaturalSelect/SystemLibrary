@@ -26,9 +26,26 @@ export type Book = {
   revision: string
 }
 export type Library = { books: Book[]; days: Record<string, number> }
-export type Mark = Highlight & { id: string; fraction: number; chapter: string; note: string }
+export type Mark = Highlight & { id: string; fraction: number; chapter: string; note: string; tags?: string[] }
 export type Notice = (message: string) => void
-export const formats = ['epub', 'pdf', 'txt', 'mobi', 'azw', 'azw3', 'fb2', 'md', 'cbz']
+const documents = ['docx', 'pptx', 'rtf', 'html', 'htm', 'xhtml']
+const comics = ['cbz', 'cbr', 'cb7', 'cbt']
+export const formats = [
+  'epub',
+  'pdf',
+  'txt',
+  'mobi',
+  'azw',
+  'azw3',
+  'fb2',
+  'md',
+  'djvu',
+  'djv',
+  ...documents,
+  ...comics,
+]
+export const isComic = (format: string) => comics.includes(format)
+export const isFixed = (format: string) => isComic(format) || ['pdf', 'djvu', 'djv'].includes(format)
 export const dateKey = (date = new Date()) =>
   new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 export const percent = (fraction: number) => `${fraction >= 0.999999 ? 100 : Math.floor((fraction || 0) * 100)}%`
@@ -84,16 +101,26 @@ export async function copies(user: User): Promise<Copy[]> {
 export async function getFile(book: Book) {
   const copy: Copy | undefined = await (await db).get('files', book.id)
   if (copy) return copy.file
-  const blob = await (await request(`${bookURL(book)}/file`)).blob()
-  return new File([blob], `book.${book.format}`)
+  const { format } = book
+  const document = documents.includes(format)
+  const convert = document || (isComic(format) && format !== 'cbz')
+  const blob = await (await request(`${bookURL(book)}/${convert ? 'rendition' : 'file'}`)).blob()
+  return new File([blob], `book.${convert ? (document ? 'html' : 'cbz') : format}`)
 }
 export async function cacheBook(book: Book, user: User) {
   const [file, marks] = await Promise.all([getFile(book), get<Mark[]>(`${bookURL(book)}/marks`)])
-  await (await db).put('files', { file, marks, book, owner: user.id }, book.id)
+  const tx = (await db).transaction('files', 'readwrite')
+  const current: Copy | undefined = await tx.store.get(book.id)
+  if (!current) await tx.store.add({ file, marks, book, owner: user.id }, book.id)
+  await tx.done
   localStorage.setItem('offline', JSON.stringify(user))
 }
 export async function uncache(id: string) {
-  await (await db).delete('files', id)
+  const tx = (await db).transaction('files', 'readwrite')
+  const copy: Copy | undefined = await tx.store.get(id)
+  if (copy?.changes?.length || queue(id).length) throw new Error('有未同步的阅读数据，请同步后再移除离线副本')
+  await tx.store.delete(id)
+  await tx.done
 }
 export async function forget() {
   localStorage.removeItem('offline')

@@ -6,7 +6,16 @@ declare module 'foliate-js/view.js' {
   }
   export class View extends HTMLElement {
     book: { toc?: Item[]; sections: unknown[]; destroy?: () => void }
-    renderer: HTMLElement & { setStyles?: (css: string) => void; page: number; pages: number }
+    renderer: HTMLElement & {
+      setStyles?: (css: string) => void
+      page: number
+      pages: number
+      start: number
+      size: number
+      viewSize: number
+      next(distance: number): Promise<void>
+      atEnd: boolean
+    }
     lastLocation?: {
       range?: Range
       cfi: string
@@ -27,11 +36,14 @@ declare module 'foliate-js/view.js' {
     }): AsyncGenerator<
       'done' | { subitems?: { cfi: string; excerpt: { pre: string; match: string; post: string } }[] }
     >
-    addAnnotation(mark: { value: string; color: string }, remove?: boolean): Promise<unknown>
+    addAnnotation(mark: { value: string; color: string; style?: string }, remove?: boolean): Promise<unknown>
   }
 }
 declare module 'foliate-js/overlayer.js' {
   export class Overlayer {
+    static underline: typeof Overlayer.highlight
+    static strikethrough: typeof Overlayer.highlight
+    static squiggly: typeof Overlayer.highlight
     static highlight: (rects: DOMRect[], options: { color: string }) => SVGElement
   }
 }

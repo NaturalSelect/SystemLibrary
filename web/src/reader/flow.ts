@@ -2,6 +2,48 @@ import { View, type Item } from 'foliate-js/view.js'
 import { Overlayer } from 'foliate-js/overlayer.js'
 import type { CreateEngine, Entry, Highlight, Preferences } from './engine'
 
+function typography(css: string) {
+  const sheet = new CSSStyleSheet()
+  sheet.replaceSync(css)
+  const allowed =
+    /^(font-(family|size|weight|style)|line-height|letter-spacing|word-spacing|text-(align|indent|decoration|transform)|color|background-color|margin(-[a-z-]+)?|padding(-[a-z-]+)?)$/
+  return Array.from(sheet.cssRules)
+    .flatMap((rule) => {
+      if (!(rule instanceof CSSStyleRule) || !/^[\w\s.,#>*:+~-]+$/.test(rule.selectorText)) return []
+      const clean = document.createElement('span').style
+      for (const name of Array.from(rule.style)) {
+        const value = rule.style.getPropertyValue(name)
+        if (allowed.test(name) && !/[\\;{}@]|url\s*\(/i.test(value)) clean.setProperty(name, value, 'important')
+      }
+      return [`${rule.selectorText}{${clean.cssText}}`]
+    })
+    .join('\n')
+}
+
+function spokenRange(range: Range, start: number, end: number) {
+  const root = range.commonAncestorContainer
+  const doc = root.ownerDocument!
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const sentence = doc.createRange()
+  let offset = 0
+  for (
+    let node: Node | null = root.nodeType === Node.TEXT_NODE ? root : walker.nextNode();
+    node;
+    node = walker.nextNode()
+  ) {
+    if (!range.intersectsNode(node)) continue
+    const from = node === range.startContainer ? range.startOffset : 0
+    const to = node === range.endContainer ? range.endOffset : node.textContent!.length
+    const next = offset + to - from
+    if (start >= offset && start < next) sentence.setStart(node, from + start - offset)
+    if (end <= next) {
+      sentence.setEnd(node, from + end - offset)
+      return sentence
+    }
+    offset = next
+  }
+}
+
 function flatten(items: Item[], depth = 0): Entry[] {
   return items.flatMap((item) => [
     ...(item.href ? [{ label: item.label, target: item.href, depth }] : []),
@@ -24,37 +66,47 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
     const attrs = {
       'max-inline-size': `${next.width}px`,
       'max-column-count': String(next.columns),
-      margin: '12px',
-      gap: '9%',
+      margin: `${next.margin}px`,
+      gap: `${next.gap}%`,
       flow: next.scroll ? 'scrolled' : 'paginated',
     }
     for (const [key, value] of Object.entries(attrs)) if (r.getAttribute(key) !== value) r.setAttribute(key, value)
+    r.toggleAttribute('animated', next.animated && !next.scroll)
     const style = getComputedStyle(host)
     const ink = style.color
-    const paper = style.getPropertyValue('--paper')
+    const paper = getComputedStyle(host.parentElement!).backgroundColor
+    const texture =
+      next.texture === 'dots'
+        ? 'radial-gradient(currentColor 0.45px,transparent 0.65px) 0 0 / 18px 18px'
+        : next.texture === 'lines'
+          ? `repeating-linear-gradient(transparent 0 ${next.size * next.spacing - 1}px, #80808026 ${next.size * next.spacing}px)`
+          : 'none'
     const font =
-      next.font === 'serif'
-        ? 'Georgia, "Songti SC", "Noto Serif CJK SC", "Noto Sans SC Variable", serif'
-        : next.font === 'monospace'
-          ? 'monospace, "Noto Sans SC Variable"'
-          : 'system-ui, "Noto Sans SC Variable", sans-serif'
+      next.font === 'custom' && next.family
+        ? `"${CSS.escape(next.family)}", "Noto Sans SC Variable", serif`
+        : next.font === 'serif'
+          ? 'Georgia, "Songti SC", "Noto Serif CJK SC", "Noto Sans SC Variable", serif'
+          : next.font === 'monospace'
+            ? 'monospace, "Noto Sans SC Variable"'
+            : 'system-ui, "Noto Sans SC Variable", sans-serif'
     r.setStyles(`
       @import url('${location.origin}/fonts/index.css');
       html, body, body * { color: ${ink} !important; background-color: transparent !important; }
-      html { --theme-bg-color: ${paper}; background: ${paper} !important; color-scheme: ${next.theme === 'night' ? 'dark' : 'light'}; }
-      html, body { font: ${next.size}px/${next.spacing} ${font} !important; }
+      html { --theme-bg-color: ${paper}; background: ${paper} ${texture} !important; color-scheme: ${next.theme === 'night' ? 'dark' : 'light'}; }
+      html, body { ${next.vertical ? 'writing-mode: vertical-rl !important;' : ''} letter-spacing:${next.letter}em !important; font: ${next.size}px/${next.spacing} ${font} !important; }
       p, li, div, blockquote, span { font-family: ${font} !important; line-height: ${next.spacing} !important; }
-      p { font-size: 1rem !important; margin-block: .65em !important; white-space: pre-wrap; }
+      p { font-size: 1rem !important; margin-block: ${next.paragraph}em !important; text-indent:${next.indent}em !important; text-align:${next.align} !important; white-space: pre-wrap; }
       h1,h2,h3 { line-height: 1.4 !important; }
       img, svg, video, table { max-width: 100% !important; }
       pre { white-space: pre-wrap; overflow-wrap: anywhere; }
       a { color: ${next.theme === 'night' ? '#8dd6c2' : '#216859'} !important; }
-      ::selection { background: #dbad6580; }
+      ::selection, ::highlight(speech) { background: #dbad6580; }
+      ${typography(next.css)}
     `)
   }
   function paint(list: Highlight[], remove = false) {
     for (const mark of list) {
-      view.addAnnotation({ value: mark.locator, color: mark.color }, remove).catch(() => {
+      view.addAnnotation({ value: mark.locator, color: mark.color, style: mark.style }, remove).catch(() => {
         if (!disposed) events.error('部分标注无法定位')
       })
     }
@@ -62,11 +114,54 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
   view.addEventListener('create-overlay', () => paint(marks))
   view.addEventListener('draw-annotation', (e) => {
     const { draw, annotation } = (e as CustomEvent).detail
-    draw(Overlayer.highlight, { color: annotation.color })
+    const styles = {
+      underline: Overlayer.underline,
+      strike: Overlayer.strikethrough,
+      wave: Overlayer.squiggly,
+      highlight: Overlayer.highlight,
+    }
+    draw(styles[annotation.style as keyof typeof styles] ?? Overlayer.highlight, {
+      color: annotation.color,
+      writingMode: prefs.vertical ? 'vertical-rl' : 'horizontal-tb',
+    })
   })
   view.addEventListener('external-link', (e) => e.preventDefault())
   view.addEventListener('load', (e) => {
     const { doc, index }: { doc: Document; index: number } = (e as CustomEvent).detail
+    let touch: Touch | undefined
+    doc.addEventListener(
+      'touchstart',
+      (e) => {
+        touch = !prefs.scroll && (prefs.rtl || prefs.vertical) && e.touches.length === 1 ? e.touches[0] : undefined
+        if (touch) e.stopPropagation()
+      },
+      true,
+    )
+    doc.addEventListener(
+      'touchmove',
+      (e) => {
+        if (touch) e.stopPropagation()
+      },
+      true,
+    )
+    doc.addEventListener('touchcancel', () => {
+      touch = undefined
+    })
+    doc.addEventListener(
+      'touchend',
+      (e) => {
+        if (!touch) return
+        e.stopPropagation()
+        const dx = e.changedTouches[0].screenX - touch.screenX
+        const dy = e.changedTouches[0].screenY - touch.screenY
+        touch = undefined
+        if (Math.abs(dx) > Math.max(42, Math.abs(dy)) && !doc.getSelection()?.toString()) {
+          e.preventDefault()
+          events.tap(dx < 0 ? 'right' : 'left')
+        }
+      },
+      { capture: true, passive: false },
+    )
     doc.addEventListener('keydown', (event) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return
       const copy = new KeyboardEvent('keydown', { key: event.key, cancelable: true })
@@ -103,7 +198,7 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
     toc,
     configure,
     async open(locator) {
-      const book = /\.(txt|md)$/.test(file.name) ? await (await import('./text')).textBook(file) : file
+      const book = /\.(txt|md|html)$/.test(file.name) ? await (await import('./text')).textBook(file) : file
       if (disposed) return
       await view.open(book)
       if (disposed) return
@@ -140,7 +235,21 @@ export const createFlow: CreateEngine = (host, file, initial, events) => {
       marks = next
       paint(marks)
     },
-    text: () => view.lastLocation?.range?.toString().trim() ?? '',
+    text: () => view.lastLocation?.range?.toString() ?? '',
+    highlightSpeech(start, end) {
+      const range = view.lastLocation?.range
+      const win = range?.startContainer.ownerDocument?.defaultView
+      if (!range || !win?.CSS.highlights) return
+      win.CSS.highlights.delete('speech')
+      const sentence = end > start && spokenRange(range, start, end)
+      if (sentence) win.CSS.highlights.set('speech', new win.Highlight(sentence))
+    },
+    scrollBy(pixels) {
+      const r = view.renderer
+      if (r.start + r.size >= r.viewSize - 2 && r.atEnd) return false
+      void r.next(pixels)
+      return true
+    },
     destroy() {
       disposed = true
       clearTimeout(selectionTimer)

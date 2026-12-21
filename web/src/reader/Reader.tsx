@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties } from 'react'
 import {
   ArrowLeft,
   Bookmark,
   BookmarkCheck,
   BookOpen,
-  Check,
+  WandSparkles,
   ChevronLeft,
   ChevronRight,
   CloudOff,
@@ -25,6 +25,8 @@ import {
   getFile,
   getMarks,
   HttpError,
+  isComic,
+  isFixed,
   message,
   percent,
   record,
@@ -40,21 +42,33 @@ import {
   type User,
 } from '../data'
 import { Icon } from '../ui'
-import type { Engine, Entry, Position, Selection } from './engine'
-import { colors, NoteEditor, Notes } from './Notes'
-import { defaults, Settings } from './settings'
+import type { Engine, Entry, Position, Selection, MarkStyle } from './engine'
+import { colors, NoteEditor, Notes, MarkStyles } from './Notes'
+import { defaults, Settings, useTheme } from './settings'
+import { useReadingAids, Aids } from './Aids'
+import { Study } from './Study'
+import { Ink, inkPage } from './Ink'
 import './reader.css'
 
-const panels = { toc: '目录', search: '书内搜索', notes: '书签与笔记', settings: '阅读设置', timer: '定时翻页' }
+const panels = {
+  toc: '目录',
+  search: '书内搜索',
+  notes: '书签与笔记',
+  settings: '阅读设置',
+  timer: '阅读辅助',
+  study: '阅读工具',
+}
 type Panel = keyof typeof panels
 
 export default function Reader({
   book,
+  target,
   user,
   close,
   notify,
 }: {
   book: Book
+  target?: string
   user: User
   close: () => void
   notify: Notice
@@ -71,15 +85,43 @@ export default function Reader({
   const [marks, setMarks] = useState<Mark[]>([])
   const [selection, setSelection] = useState<Selection | null>(null)
   const [editing, setEditing] = useState<Mark | null>(null)
-  const [speaking, setSpeaking] = useState(false)
-  const [timer, setTimer] = useState(0)
+  const [style, setStyle] = useState<MarkStyle>('highlight')
+  const [lookup, setLookup] = useState<string>()
+  const [drawing, setDrawing] = useState(false)
+  const initial = useRef(target)
+  const theme = useTheme(prefs.theme)
+  const aids = useReadingAids(
+    engine,
+    position.locator,
+    prefs,
+    book.language,
+    !ready || !!panel || !!editing || drawing,
+    notify,
+  )
+  const speaking = aids.mode?.kind === 'speech'
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<Entry[]>([])
   const [searching, setSearching] = useState(false)
   const [syncState, setSyncState] = useState('')
-  const fixed = book.format === 'pdf' || book.format === 'cbz'
-  const comic = book.format === 'cbz'
-  const bookmark = marks.find((m) => !m.quote && m.locator === position.locator)
+  const fixed = isFixed(book.format)
+  const comic = isComic(book.format)
+  const canRead = !comic
+  const vertical = !fixed && prefs.vertical
+  const bookmark = marks.find((m) => m.style !== 'ink' && !m.quote && m.locator === position.locator)
+  const tap = useEffectEvent((side: 'left' | 'right' | 'center') => {
+    if (drawing) return
+    if (side === 'center') setChrome((v) => !v)
+    else turn((side === 'left') !== prefs.rtl ? -1 : 1)
+  })
+  function tools(quote?: string) {
+    setLookup(quote)
+    show('study')
+  }
+  function speak(text: string) {
+    setSelection(null)
+    setPanel(null)
+    aids.start({ kind: 'speech', text })
+  }
   const exit = () => {
     if (document.fullscreenElement) void document.exitFullscreen()
     close()
@@ -99,6 +141,7 @@ export default function Reader({
     setSelection(null)
   }
   useEffect(() => {
+    setReady(false)
     let cancelled = false
     let last: Position | undefined
     let changed = false
@@ -142,17 +185,20 @@ export default function Reader({
         fixed ? import('./fixed').then((m) => m.createFixed) : import('./flow').then((m) => m.createFlow),
       ])
       if (cancelled) return
-      const reader = factory(host.current!, file, prefs, {
-        move,
-        select: setSelection,
-        error: notify,
-        tap(side) {
-          if (side === 'center') setChrome((v) => !v)
-          else turn(side === 'left' ? -1 : 1)
+      const reader = factory(
+        host.current!,
+        file,
+        { ...prefs, theme },
+        {
+          move,
+          select: setSelection,
+          error: notify,
+          tap: (side) => tap(side),
         },
-      })
+      )
       engine.current = reader
-      await reader.open(book.progress.locator || '')
+      await reader.open(initial.current || book.progress.locator || '')
+      initial.current = undefined
       if (cancelled) return
       setMarks(saved)
       setReady(true)
@@ -189,15 +235,16 @@ export default function Reader({
       engine.current?.destroy()
       engine.current = null
     }
-  }, [book])
+  }, [book, vertical])
   useEffect(() => {
     if (!ready) return
-    engine.current?.highlight(marks.filter((m) => m.quote))
+    engine.current?.highlight(marks.filter((m) => m.quote && m.style !== 'ink'))
     void updateCopy(book, marks)
   }, [ready, marks, book])
   useEffect(() => {
-    if (!ready) return
-    engine.current?.configure(prefs)
+    if (ready) engine.current?.configure({ ...prefs, theme })
+  }, [prefs, ready, theme])
+  useEffect(() => {
     if (JSON.stringify(prefs) === JSON.stringify({ ...defaults, ...user.preferences })) return
     user.preferences = prefs
     if (localStorage.getItem('offline')) localStorage.setItem('offline', JSON.stringify(user))
@@ -211,49 +258,7 @@ export default function Reader({
       clearTimeout(t)
       if (!host.current && !sent) save()
     }
-  }, [prefs, ready])
-  useEffect(() => {
-    if (!timer || panel || editing) return
-    const t = setInterval(() => {
-      if (!document.hidden) turn(1)
-    }, timer * 1000)
-    return () => clearInterval(t)
-  }, [timer, panel, editing])
-  useEffect(() => {
-    if (!speaking) return
-    const text = engine.current?.text()
-    if (!text) {
-      notify('本页没有可朗读的文字')
-      setSpeaking(false)
-      return
-    }
-    let stop = false
-    const chunks = text.match(/[\s\S]{1,150}(?:[。！？.!?\s]|$)|[\s\S]{1,150}/gu) ?? []
-    function speak(index: number) {
-      if (stop) return
-      if (index >= chunks.length) {
-        if (position.fraction >= 0.9999) setSpeaking(false)
-        else turn(1)
-        return
-      }
-      const line = new SpeechSynthesisUtterance(chunks[index])
-      line.rate = prefs.speed
-      line.lang = book.language || (/[\u4e00-\u9fff]/.test(chunks[index]) ? 'zh-CN' : 'en-US')
-      line.onend = () => speak(index + 1)
-      line.onerror = () => {
-        if (!stop) {
-          setSpeaking(false)
-          notify('朗读失败，请检查设备语音包')
-        }
-      }
-      speechSynthesis.speak(line)
-    }
-    speak(0)
-    return () => {
-      stop = true
-      speechSynthesis.cancel()
-    }
-  }, [speaking, position.locator, prefs.speed])
+  }, [prefs])
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (editing || e.metaKey || e.ctrlKey || e.altKey) return
@@ -263,8 +268,9 @@ export default function Reader({
         return
       }
       if (panel || (e.target as HTMLElement)?.tagName === 'INPUT') return
-      if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) turn(-1)
-      else if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) turn(1)
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') tap(e.key === 'ArrowLeft' ? 'left' : 'right')
+      else if (['ArrowUp', 'PageUp'].includes(e.key)) turn(-1)
+      else if (['ArrowDown', 'PageDown', ' '].includes(e.key)) turn(1)
       else return
       e.preventDefault()
     }
@@ -301,7 +307,16 @@ export default function Reader({
     }
   }, [query, panel])
   function draft(color: string, selected?: Selection | null): Mark {
-    return { ...position, id: uid(), color, quote: '', note: '', ...selected }
+    return {
+      ...position,
+      id: uid(),
+      color,
+      style: selected ? style : 'highlight',
+      tags: [],
+      quote: '',
+      note: '',
+      ...selected,
+    }
   }
   async function changeMark(mark: Mark, remove = false) {
     const synced = await writeMark(book, mark, remove)
@@ -312,8 +327,22 @@ export default function Reader({
   const markAction = (m: Mark, remove = false) => changeMark(m, remove).catch((e) => notify(message(e)))
   const list = panel === 'toc' ? engine.current?.toc : results
   return (
-    <main className={`reader ${chrome || !ready ? '' : 'immersive'}`} data-theme={prefs.theme}>
+    <main
+      className={`reader ${chrome || !ready ? '' : 'immersive'}`}
+      data-theme={theme}
+      style={theme === 'custom' ? ({ '--paper': prefs.paper, '--ink': prefs.ink } as CSSProperties) : undefined}
+    >
       <div className="read-host" ref={host} />
+      {ready && aids.overlay}
+      {ready && fixed && (
+        <Ink
+          host={host.current!}
+          marks={marks}
+          active={drawing}
+          close={() => setDrawing(false)}
+          save={(locator, color) => markAction({ ...draft(color), style: 'ink', locator })}
+        />
+      )}
       <div className="running-head">{position.chapter || book.title}</div>
       <div className="running-foot">
         {position.label} · {percent(position.fraction)}
@@ -343,18 +372,20 @@ export default function Reader({
                 {syncState}
               </span>
             )}
-            {!comic && 'speechSynthesis' in window && (
+            {(canRead || speaking) && 'speechSynthesis' in window && (
               <Icon
                 icon={speaking ? Pause : Headphones}
                 active={speaking}
                 label={speaking ? '停止朗读' : '朗读'}
-                onClick={() => {
-                  setTimer(0)
-                  setSpeaking((v) => !v)
-                }}
+                onClick={() => aids.start(speaking ? null : { kind: 'speech' })}
               />
             )}
-            <Icon icon={Timer} label="定时翻页" active={!!timer} onClick={() => show('timer')} />
+            <Icon
+              icon={Timer}
+              label="定时翻页"
+              active={!!aids.mode || aids.ruler || !!aids.sleep}
+              onClick={() => show('timer')}
+            />
             <Icon
               icon={bookmark ? BookmarkCheck : Bookmark}
               active={!!bookmark}
@@ -378,8 +409,8 @@ export default function Reader({
       </header>
       {ready && (
         <footer className="read-bottom">
-          <div className="scrub">
-            <Icon icon={ChevronLeft} label="上一页" onClick={() => turn(-1)} />
+          <div className="scrub" dir={prefs.rtl ? 'rtl' : 'ltr'}>
+            <Icon icon={prefs.rtl ? ChevronRight : ChevronLeft} label="上一页" onClick={() => turn(-1)} />
             <input
               aria-label="阅读进度"
               type="range"
@@ -401,14 +432,14 @@ export default function Reader({
               }}
             />
             <small>{percent(drag === undefined ? position.fraction : drag / 1000)}</small>
-            <Icon icon={ChevronRight} label="下一页" onClick={() => turn(1)} />
+            <Icon icon={prefs.rtl ? ChevronLeft : ChevronRight} label="下一页" onClick={() => turn(1)} />
           </div>
           <div className="read-actions">
             <button onClick={() => show('toc')}>
               <List />
               目录
             </button>
-            {!comic && (
+            {canRead && (
               <button onClick={() => show('search')}>
                 <Search />
                 搜索
@@ -417,6 +448,10 @@ export default function Reader({
             <button onClick={() => show('notes')}>
               <NotebookPen />
               笔记
+            </button>
+            <button onClick={() => tools()}>
+              <WandSparkles />
+              工具
             </button>
             <button onClick={() => show('settings')}>
               <Settings2 />
@@ -427,6 +462,7 @@ export default function Reader({
       )}
       {selection && !panel && !editing && (
         <div className="selection" onPointerDown={(e) => e.preventDefault()}>
+          <MarkStyles style={style} change={setStyle} />
           {colors.map((c) => (
             <button
               key={c}
@@ -450,6 +486,19 @@ export default function Reader({
             />
           )}
           <Icon icon={X} label="取消选择" onClick={() => setSelection(null)} />
+          <div className="row">
+            <button
+              onClick={() => {
+                setResults([])
+                setQuery(selection.quote)
+                show('search')
+              }}
+            >
+              书内搜索
+            </button>
+            <button onClick={() => tools(selection.quote)}>查词</button>
+            {'speechSynthesis' in window && <button onClick={() => speak(selection.quote)}>朗读选文</button>}
+          </div>
         </div>
       )}
       {panel && (
@@ -461,21 +510,51 @@ export default function Reader({
               <Icon icon={X} label="关闭面板" onClick={() => setPanel(null)} />
             </header>
             {panel === 'settings' && <Settings value={prefs} onChange={setPrefs} fixed={fixed} comic={comic} />}
-            {panel === 'timer' &&
-              [0, 10, 20, 30, 45, 60, 90].map((n) => (
-                <button
-                  className="entry"
-                  key={n}
-                  onClick={() => {
-                    setSpeaking(false)
-                    setTimer(n)
-                    setPanel(null)
-                  }}
-                >
-                  {timer === n && <Check size={16} />}
-                  {n ? `每 ${n} 秒翻页` : '关闭'}
-                </button>
-              ))}
+            {panel === 'timer' && (
+              <Aids
+                aids={aids}
+                scroll={() => setPrefs({ ...prefs, scroll: true })}
+                canRead={canRead}
+                close={() => setPanel(null)}
+              />
+            )}
+            {panel === 'study' && ready && (
+              <Study
+                engine={engine.current!}
+                user={user}
+                quote={lookup}
+                speak={speak}
+                draw={
+                  fixed
+                    ? () => {
+                        setDrawing(true)
+                        setPanel(null)
+                        aids.start(null)
+                        aids.setRuler(false)
+                      }
+                    : undefined
+                }
+              />
+            )}
+            {panel === 'toc' && fixed && (
+              <form
+                className="row"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  navigate(`page:${new FormData(e.currentTarget).get('page')}`)
+                }}
+              >
+                <input
+                  aria-label="页码"
+                  type="number"
+                  name="page"
+                  min={1}
+                  max={engine.current?.pageCount?.()}
+                  required
+                />
+                <button className="soft">跳页</button>
+              </form>
+            )}
             {panel === 'search' && (
               <>
                 <input
@@ -513,7 +592,8 @@ export default function Reader({
               <Notes
                 book={book}
                 marks={marks}
-                go={navigate}
+                go={(locator) => navigate(inkPage(locator))}
+                add={changeMark}
                 edit={setEditing}
                 remove={(m) => markAction(m, true)}
               />

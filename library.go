@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -11,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -46,11 +46,38 @@ func isCover(image []byte) bool {
 	return false
 }
 
+// NOTE: Each concurrent conversion may retain a decompressor dictionary.
+var conversionSlots = make(chan struct{}, 2)
+
+func prepareBook(ctx context.Context, source, path, format string) (importer.Metadata, error) {
+	if importer.RenditionFormat(format) == "" {
+		return importer.Inspect(source, format)
+	}
+	select {
+	case conversionSlots <- struct{}{}:
+		defer func() { <-conversionSlots }()
+	case <-ctx.Done():
+		return importer.Metadata{}, ctx.Err()
+	}
+	out, err := os.OpenFile(path+".rendition", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return importer.Metadata{}, err
+	}
+	meta, err := importer.Import(source, format, out)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		removeFile(out.Name())
+	}
+	return meta, err
+}
+
 func (s *server) upload(w http.ResponseWriter, r *http.Request, u user) error {
 	name := filepath.Base(strings.TrimSpace(r.URL.Query().Get("name")))
 	ext := filepath.Ext(name)
 	format := strings.ToLower(strings.TrimPrefix(ext, "."))
-	if len(name) > 512 || strings.ContainsAny(name, "\r\n\x00") || !slices.Contains([]string{"epub", "txt", "md", "mobi", "azw", "azw3", "fb2", "pdf", "cbz"}, format) {
+	if len(name) > 512 || strings.ContainsAny(name, "\\\r\n\x00") || !importer.Supported(format) {
 		return invalid("文件名无效或格式不支持")
 	}
 	if format == "txt" || format == "md" {
@@ -80,10 +107,22 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request, u user) error {
 	if size == 0 {
 		return invalid("文件为空")
 	}
-	meta, err := importer.Inspect(f.Name(), format)
+	id := randomID()
+	path := filepath.Join(s.dir, id)
+	meta, err := prepareBook(r.Context(), f.Name(), path, format)
 	if err != nil {
+		var fileErr *os.PathError
+		if errors.As(err, &fileErr) {
+			return err
+		}
 		return invalid(err.Error())
 	}
+	var saved bool
+	defer func() {
+		if !saved && importer.RenditionFormat(format) != "" {
+			removeFile(path + ".rendition")
+		}
+	}()
 	if strings.TrimSpace(meta.Title) == "" {
 		meta.Title = strings.TrimSuffix(name, ext)
 	}
@@ -96,8 +135,6 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request, u user) error {
 	} else {
 		meta.Cover = nil
 	}
-	id := randomID()
-	path := filepath.Join(s.dir, id)
 	if err = os.Rename(f.Name(), path); err != nil {
 		return err
 	}
@@ -111,6 +148,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request, u user) error {
 		}
 		return requestError{409, "这本书已在书库中"}
 	}
+	saved = true
 	return reply(w, map[string]string{"id": id})
 }
 
@@ -127,6 +165,32 @@ func (s *server) download(w http.ResponseWriter, r *http.Request, u user) error 
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	http.ServeContent(w, r, name, time.Time{}, f)
+	return nil
+}
+
+func (s *server) rendition(w http.ResponseWriter, r *http.Request, u user) error {
+	var id, format string
+	if err := s.db.QueryRow(r.Context(), `SELECT id,format FROM books WHERE id=$1 AND owner=$2`, r.PathValue("id"), u.ID).Scan(&id, &format); err != nil {
+		return err
+	}
+	ext := importer.RenditionFormat(format)
+	if ext == "" {
+		return requestError{404, "此书没有阅读副本"}
+	}
+	f, err := os.Open(filepath.Join(s.dir, id) + ".rendition")
+	if os.IsNotExist(err) {
+		return requestError{404, "阅读副本不存在"}
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	w.Header().Set("Content-Type", "application/vnd.comicbook+zip")
+	if ext == "html" {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src data:; base-uri 'none'; frame-ancestors 'none'")
+	}
+	http.ServeContent(w, r, "book."+ext, time.Time{}, f)
 	return nil
 }
 
@@ -174,7 +238,9 @@ func (s *server) removeBook(w http.ResponseWriter, r *http.Request, u user) erro
 	if err := s.db.QueryRow(r.Context(), `DELETE FROM books WHERE id=$1 AND owner=$2 RETURNING id`, r.PathValue("id"), u.ID).Scan(&id); err != nil {
 		return err
 	}
-	removeFile(filepath.Join(s.dir, id))
+	path := filepath.Join(s.dir, id)
+	removeFile(path)
+	removeFile(path + ".rendition")
 	return nil
 }
 

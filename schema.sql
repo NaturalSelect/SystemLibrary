@@ -48,8 +48,12 @@ CREATE TABLE IF NOT EXISTS marks (
     quote text NOT NULL,
     color text NOT NULL,
     note text NOT NULL,
+    style text NOT NULL DEFAULT 'highlight',
+    tags text[] NOT NULL DEFAULT '{}',
     created timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE marks ADD COLUMN IF NOT EXISTS style text NOT NULL DEFAULT 'highlight';
+ALTER TABLE marks ADD COLUMN IF NOT EXISTS tags text[] NOT NULL DEFAULT '{}';
 CREATE INDEX IF NOT EXISTS marks_by_book ON marks(book, created DESC);
 CREATE TABLE IF NOT EXISTS reading_days (
     user_id text NOT NULL REFERENCES users ON DELETE CASCADE,

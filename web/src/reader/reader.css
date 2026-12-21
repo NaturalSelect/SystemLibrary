@@ -19,6 +19,9 @@
   --accent: #89cab6;
   color-scheme: dark;
 }
+[data-theme='custom'] {
+  --accent: var(--ink);
+}
 .reader {
   position: fixed;
   inset: 0;
@@ -240,8 +243,37 @@
   margin-top: 6px;
   width: 100%;
 }
+.settings input[type='checkbox'] {
+  width: auto;
+  accent-color: var(--accent);
+}
+.settings input[type='color'] {
+  padding: 3px;
+  height: 40px;
+}
+.settings select,
+.settings textarea,
+.reader-panel select {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--paper);
+}
+.settings,
+.settings > *,
+.reader-panel select {
+  min-width: 0;
+}
+.settings small {
+  color: var(--muted);
+}
 .themes {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
   gap: 8px;
 }
 .themes button {
@@ -273,7 +305,12 @@
   border: 1px solid var(--line);
   border-radius: 16px;
   box-shadow: 0 10px 40px #0002;
-  max-width: 99vw;
+  width: max-content;
+  max-width: 96vw;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-height: 45vh;
+  overflow: auto;
 }
 .swatch {
   display: grid;
@@ -325,6 +362,50 @@ blockquote {
   overflow: auto;
   overflow-wrap: anywhere;
 }
+.selection .row {
+  flex-basis: 100%;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.selection .selected {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.read-ruler {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 2.2em;
+  background: #e8be5726;
+  border-bottom: 2px solid #d19e36aa;
+  touch-action: none;
+  cursor: ns-resize;
+  z-index: 1;
+}
+.rapid {
+  position: absolute;
+  inset: var(--top) 0 var(--bottom);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: clamp(24px, 5vw, 50px);
+  overflow-wrap: anywhere;
+  display: grid;
+  place-content: center;
+  z-index: 1;
+}
+.rapid small {
+  font-size: 14px;
+  margin-top: 2em;
+}
+.reader-panel .result {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 45vh;
+  overflow: auto;
+  line-height: 1.65;
+  user-select: text;
+}
 @media (max-width: 620px) {
   .read-top {
     gap: 0;
@@ -332,8 +413,15 @@ blockquote {
   }
   .read-actions button {
     gap: 5px;
-    padding: 9px 7px;
+    padding: 9px 4px;
     font-size: 13px;
+  }
+  .read-actions {
+    gap: 0;
+    padding: 0 3px;
+  }
+  .read-actions svg {
+    width: 18px;
   }
   .read-title {
     font-size: 14px;

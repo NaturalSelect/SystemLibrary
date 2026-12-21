@@ -14,6 +14,7 @@ import {
   LibraryBig,
   List,
   Menu,
+  NotebookPen,
   Plus,
   RefreshCw,
   Search,
@@ -48,6 +49,7 @@ import {
 } from './data'
 import { Account, Cover, Details } from './Dialogs'
 import { Brand, Icon, Modal } from './ui'
+import { AllNotes } from './AllNotes'
 
 const Reader = lazy(() => import('./reader/Reader'))
 const menus = [
@@ -57,6 +59,7 @@ const menus = [
   { label: '已读完', icon: BookCheck },
   { label: '离线图书', icon: CloudDownload },
   { label: '阅读统计', icon: BarChart3 },
+  { label: '全部笔记', icon: NotebookPen },
 ]
 function Statistics({ library }: { library: Library }) {
   const { books, days } = library
@@ -118,6 +121,9 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
   const [offline, setOffline] = useState(!navigator.onLine)
   const [conflict, setConflict] = useState<Book>()
   const [active, setActive] = useState<Book>()
+  const [target, setTarget] = useState<string>()
+  const [usage, setUsage] = useState('')
+  const [saving, setSaving] = useState('')
   const [detail, setDetail] = useState('')
   const [account, setAccount] = useState(false)
   const [menu, setMenu] = useState(false)
@@ -152,7 +158,7 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
     books.filter((b) => cached.includes(b.id)),
     books,
   ]
-  const collection = shelf ? books.filter((b) => b.shelves.includes(shelf)) : groups[tab]
+  const collection = shelf ? books.filter((b) => b.shelves.includes(shelf)) : (groups[tab] ?? [])
   const visible = collection.filter(
     (b) =>
       (!tag || b.tags.includes(tag)) &&
@@ -173,6 +179,10 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
     try {
       const files = await copies(user)
       const ids = files.map((f) => f.book.id)
+      const size = (n: number) => (n / 1024 / 1024).toFixed(1) + ' MiB'
+      const estimate = await navigator.storage?.estimate?.().catch(() => undefined)
+      const available = estimate?.quota ? ` · 浏览器可用约 ${size(estimate.quota - (estimate.usage ?? 0))}` : ''
+      const usage = `离线文件 ${size(files.reduce((n, f) => n + f.file.size, 0))}${available}`
       let data: Library
       let disconnected = false
       try {
@@ -193,8 +203,10 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
         if (updated) data = await get<Library>('/api/library')
         for (const file of files) {
           const current = data.books.find((b) => b.id === file.book.id)
-          if (!current) await uncache(file.book.id)
-          else {
+          if (!current) {
+            if (!file.changes?.length && !pending(file.book)) await uncache(file.book.id)
+            else notify(`《${file.book.title}》已不在书库，保留未同步的本机副本`)
+          } else {
             if (file.changes?.length) await syncMarks(current)
             if (current.revision !== file.book.revision) await updateCopy(current)
           }
@@ -212,11 +224,15 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
       }
       if (index !== refreshIndex.current) return
       setCached(ids)
+      setUsage(usage)
       setOffline(disconnected)
       setLibrary(data)
       setReady(true)
       const locationBook = data.books.find((b) => `#read/${b.id}` === location.hash)
-      if (locationBook && (disconnected || !pending(locationBook))) setActive({ ...locationBook })
+      if (locationBook && (disconnected || !pending(locationBook))) {
+        setTarget(undefined)
+        setActive({ ...locationBook })
+      }
     } catch (e) {
       notify(message(e))
     }
@@ -244,7 +260,7 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
     window.addEventListener('popstate', back)
     return () => window.removeEventListener('popstate', back)
   }, [])
-  function read(book: Book) {
+  function read(book: Book, locator?: string) {
     if (selected) {
       setSelected(selected.includes(book.id) ? selected.filter((id) => id !== book.id) : [...selected, book.id])
       return
@@ -252,6 +268,7 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
     refreshIndex.current++
     setDetail('')
     history.pushState({ reading: true }, '', `#read/${book.id}`)
+    setTarget(locator)
     setActive({ ...book })
   }
   function exitReader() {
@@ -294,6 +311,27 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
     if (cached.includes(b.id)) await updateCopy(b)
     await refresh()
   }
+  async function offlineBatch(remove: boolean) {
+    if (!selected?.length || saving) return
+    const batch = books.filter((b) => selected.includes(b.id) && cached.includes(b.id) === remove)
+    if (!batch.length) return notify(remove ? '所选图书没有本机副本' : '所选图书已全部离线保存')
+    if (remove && !confirm(`移除 ${batch.length} 本书的离线副本？原书不受影响。`)) return
+    const failed: string[] = []
+    for (const [i, book] of batch.entries()) {
+      setSaving(`${i + 1} / ${batch.length} · ${book.title}`)
+      try {
+        if (remove) await uncache(book.id)
+        else await cacheBook(book, user)
+      } catch (e) {
+        failed.push(`${book.title}：${message(e)}`)
+      }
+    }
+    setSaving('')
+    setSelected(null)
+    setErrors(failed)
+    await refresh()
+    notify(`已${remove ? '移除' : '保存'} ${batch.length - failed.length} 本离线副本`)
+  }
   async function bulk() {
     const group = groupName.trim()
     if (!group || !selected?.length || /[,，、]/.test(group)) return notify('请填写一个不含逗号的书架名并选择图书')
@@ -328,7 +366,7 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
           </div>
         }
       >
-        <Reader book={active} user={user} notify={notify} close={exitReader} />
+        <Reader book={active} target={target} user={user} notify={notify} close={exitReader} />
       </Suspense>
     )
   const importButton = (
@@ -432,7 +470,7 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value)
-                if (tab === 5) setTab(0)
+                if (tab >= 5) setTab(0)
               }}
               placeholder="搜索书名、作者、标签…"
             />
@@ -442,6 +480,7 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
         </header>
         <div className="contents">
           {offline && <div className="banner">当前离线，仅显示保存在设备上的图书。联网后将同步进度和笔记。</div>}
+          {saving && <div className="banner">正在处理离线副本 {saving}</div>}
           {uploading && <div className="banner">正在导入 {uploading}</div>}
           {ready && home && !!books.length && (
             <section className="hero">
@@ -474,7 +513,7 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
           )}
           <div className="toolbar">
             <h1>{title}</h1>
-            {tab !== 5 && (
+            {tab < 5 && (
               <>
                 <small>{visible.length} 本</small>
                 <div className="tools">
@@ -501,7 +540,15 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
               </>
             )}
           </div>
-          {filter && tab !== 5 && (
+          {tab === 4 && (
+            <div className="filters">
+              <small>{usage}</small>
+              <button className="soft" onClick={() => setSelected(visible.map((b) => b.id))}>
+                管理离线副本
+              </button>
+            </div>
+          )}
+          {filter && tab < 5 && (
             <div className="filters">
               <select aria-label="格式" value={format} onChange={(e) => setFormat(e.target.value)}>
                 <option value="">全部格式</option>
@@ -524,7 +571,7 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
                   setGroupName(shelf)
                 }}
               >
-                批量加入书架
+                批量加入书架 / 离线管理
               </button>
             </div>
           )}
@@ -538,11 +585,26 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
               <button className="primary" onClick={bulk}>
                 加入 · {selected.length}
               </button>
+              <button className="soft" onClick={() => setSelected(visible.map((b) => b.id))}>
+                全选当前
+              </button>
+              <button
+                className="soft"
+                disabled={!selected.length || !!saving || offline}
+                onClick={() => offlineBatch(false)}
+              >
+                批量离线
+              </button>
+              <button className="soft" disabled={!selected.length || !!saving} onClick={() => offlineBatch(true)}>
+                移除副本
+              </button>
               <Icon icon={X} label="取消" onClick={() => setSelected(null)} />
             </div>
           )}
           {!ready ? (
             <p className="hint">正在加载书库…</p>
+          ) : tab === 6 ? (
+            <AllNotes books={books} user={user} offline={offline} notify={notify} open={read} />
           ) : tab === 5 ? (
             <Statistics library={library} />
           ) : !visible.length ? (
@@ -626,6 +688,8 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
             notify(cached.includes(chosen.id) ? '已移除副本' : '可在本机离线阅读')
           }}
           remove={async () => {
+            if (pending(chosen) || (await copies(user)).find((c) => c.book.id === chosen.id)?.changes?.length)
+              throw new Error('请先同步进度与标注')
             await request(bookURL(chosen), 'DELETE')
             await uncache(chosen.id)
             clearProgress(chosen.id)
@@ -637,7 +701,7 @@ export function Shelf({ user, notify, leave }: { user: User; notify: Notice; lea
       )}
       {account && <Account user={user} close={() => setAccount(false)} logout={logout} notify={notify} />}
       {!!errors.length && (
-        <Modal title="以下文件未能导入" close={() => setErrors([])}>
+        <Modal title="以下文件处理失败" close={() => setErrors([])}>
           {errors.map((e, i) => (
             <p className="error" key={i}>
               {e}

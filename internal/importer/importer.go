@@ -30,7 +30,31 @@ var (
 	errInvalid   = errors.New("电子书格式不符或文件已损坏")
 )
 
+func Supported(format string) bool {
+	switch format {
+	case "epub", "txt", "md", "mobi", "azw", "azw3", "fb2", "pdf", "cbz", "djvu", "djv":
+		return true
+	default:
+		return RenditionFormat(format) != ""
+	}
+}
+
+func RenditionFormat(format string) string {
+	switch format {
+	case "html", "htm", "xhtml", "docx", "pptx", "rtf":
+		return "html"
+	case "cbr", "cb7", "cbt":
+		return "cbz"
+	}
+	return ""
+}
+
 func Inspect(filename string, format string) (Metadata, error) {
+	return Import(filename, format, io.Discard)
+}
+
+// NOTE: Reading copies may contain partial output on error.
+func Import(filename, format string, rendition io.Writer) (Metadata, error) {
 	f, err := os.Open(filename)
 	if err != nil {
 		return Metadata{}, errRead
@@ -46,6 +70,13 @@ func Inspect(filename string, format string) (Metadata, error) {
 	}
 	if size > maxBook {
 		return Metadata{}, errSize
+	}
+
+	switch RenditionFormat(format) {
+	case "html":
+		return renderDocument(f, size, format, rendition)
+	case "cbz":
+		return renderComic(f, size, format, rendition)
 	}
 
 	switch format {
@@ -67,6 +98,8 @@ func Inspect(filename string, format string) (Metadata, error) {
 		return inspectFB2(io.LimitReader(f, size))
 	case "pdf":
 		return Metadata{}, checkPDF(f, size)
+	case "djvu", "djv":
+		return inspectDjvu(f, size)
 	case "txt", "md":
 		return inspectText(f, size, format)
 	default:

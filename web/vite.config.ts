@@ -44,6 +44,9 @@ export default defineConfig({
     },
     viteStaticCopy({
       targets: [
+        { src: 'node_modules/tesseract.js/dist/worker.min.js', dest: 'ocr' },
+        { src: 'node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js', dest: 'ocr' },
+        { src: 'node_modules/@tesseract.js-data/{chi_sim,eng}/4.0.0_best_int/*.gz', dest: 'ocr' },
         ...['cmaps', 'standard_fonts', 'wasm'].map((name) => ({
           src: `node_modules/pdfjs-dist/${name}`,
           dest: '.',
@@ -67,7 +70,7 @@ export default defineConfig({
         })),
       },
       workbox: {
-        globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2,wasm,bcmap,ttf,pfb}'],
+        globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2,wasm,gz,bcmap,ttf,pfb}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         navigateFallbackDenylist: [/^\/api\//, /^\/healthz/],
       },

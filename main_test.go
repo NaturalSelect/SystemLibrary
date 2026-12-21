@@ -63,6 +63,7 @@ func TestLibrary(t *testing.T) {
 		return w.Body.String()
 	}
 	call("GET", "library", "", 401)
+	call("GET", "marks", "", 401)
 	call("POST", "session", `{"name":"admin","password":"test-password"}`, 200)
 	admin := session
 	call("POST", "users", `{"name":"guest","password":"guest-password"}`, 200)
@@ -95,6 +96,12 @@ func TestLibrary(t *testing.T) {
 	}
 	mark := `{"locator":"a","fraction":0.3,"color":"#eecc22","quote":"故事","note":"笔记"}`
 	call("PUT", book+"/marks/one", mark, 200)
+	call("PUT", book+"/marks/one", `{"locator":"a","color":"#cc4433","style":"wrong"}`, 400)
+	call("PUT", book+"/marks/one", `{"locator":"a","color":"#cc4433","style":"wave","tags":["回顾"]}`, 200)
+	call("PUT", book+"/marks/one", mark, 200)
+	if notes := call("GET", "marks", "", 200); !strings.Contains(notes, "回顾") || !strings.Contains(notes, "wave") {
+		t.Fatal(notes)
+	}
 	if !strings.Contains(call("GET", book+"/marks", "", 200), "笔记") {
 		t.Fatal("note missing")
 	}
@@ -105,6 +112,10 @@ func TestLibrary(t *testing.T) {
 	call("POST", "users", `{}`, 403)
 	call("GET", book+"/file", "", 404)
 	call("GET", book+"/marks", "", 404)
+	if strings.TrimSpace(call("GET", "marks", "", 200)) != "[]" {
+		t.Fatal("cross-user notes")
+	}
+	call("GET", book+"/rendition", "", 404)
 	call("PUT", book+"/marks/one", mark, 404)
 	call("DELETE", book, "", 404)
 	call("DELETE", "session", "", 200)

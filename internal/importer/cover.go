@@ -19,38 +19,42 @@ func imageName(name string) bool {
 
 // NOTE: Decode headers only to bound memory independently of pixel count.
 func coverImage(data []byte) []byte {
-	if len(data) < 12 || len(data) > maxCover {
+	if len(data) > maxCover || !validImageHeader(data, len(data)) {
 		return nil
+	}
+	return data
+}
+
+func validImageHeader(data []byte, size int) bool {
+	if len(data) < 12 {
+		return false
 	}
 	var w, h int
 	switch {
 	case data[0] == 0xff && data[1] == 0xd8:
 		cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
 		if err != nil {
-			return nil
+			return false
 		}
 		w, h = cfg.Width, cfg.Height
 	case string(data[:8]) == "\x89PNG\r\n\x1a\n":
 		cfg, err := png.DecodeConfig(bytes.NewReader(data))
 		if err != nil {
-			return nil
+			return false
 		}
 		w, h = cfg.Width, cfg.Height
 	case string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
-		w, h = webpSize(data)
+		w, h = webpSize(data, size)
 	}
-	if w <= 0 || h <= 0 || w > 32768 || h > 32768 || int64(w)*int64(h) > 64_000_000 {
-		return nil
-	}
-	return data
+	return w > 0 && h > 0 && w <= 32768 && h <= 32768 && int64(w)*int64(h) <= 64_000_000
 }
 
-func webpSize(b []byte) (int, int) {
+func webpSize(b []byte, size int) (int, int) {
 	le := binary.LittleEndian
-	if len(b) < 20 || le.Uint32(b[4:]) != uint32(len(b)-8) || le.Uint32(b[16:]) > uint32(len(b)-20) {
+	if len(b) < 20 || le.Uint32(b[4:]) != uint32(size-8) || le.Uint32(b[16:]) > uint32(size-20) {
 		return 0, 0
 	}
-	chunk := b[20 : 20+le.Uint32(b[16:])]
+	chunk := b[20:min(len(b), 20+int(le.Uint32(b[16:])))]
 	switch string(b[12:16]) {
 	case "VP8 ":
 		if len(chunk) >= 10 && string(chunk[3:6]) == "\x9d\x01\x2a" {
